@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0e13">
+<meta name="mobile-web-app-capable" content="yes">
+<title>REVIX Pro Diagnostics</title>
+<meta name="claude:search" content="REVIX Pro is a dark-themed car diagnostics app for OBD-II adapters, like a garage scan tool. You run a one-tap vehicle health check, read and clear fault codes, view live gauges and graphs, scan all modules, and keep customer and service records. Demo mode simulates a car so every screen can be tried without an adapter.">
+<link rel="manifest" href="manifest.webmanifest">
+<script>try{var t=JSON.parse(localStorage.getItem("dkdiag.theme"));if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <button class="iconbtn backbtn" id="btnBack" aria-label="Back" style="display:none"><i data-ic="back"></i></button>
+    <div class="htitle" id="hLogo" style="cursor:pointer" title="Home"><div id="viewTitle"><span class="brandlogo"><span class="lm">R</span><span><span class="wordmark">REV<span>IX</span></span><span class="lm-sub" id="lmSub">Pro Diagnostics</span></span></span></div><div class="hsub" id="viewSub"></div></div>
+    <div style="flex:1"></div>
+    <button class="chip mil" id="chipMil" title="Open fault codes"><span class="lg">Check engine light</span><span class="sm">Engine ⚠</span></button>
+    <button class="chip lowbat" id="chipBat" title="Battery check">Low battery</button>
+    <div class="chip" id="chipRec" style="display:none"><span class="dot" style="background:var(--bad)"></span><b>REC</b></div>
+    <button class="iconbtn" id="btnTheme" aria-label="Day / night mode" title="Day / night mode"><i data-ic="moon"></i></button>
+    <button class="connpill" id="btnConnect"><span class="dot" id="connDot"></span><b id="connText">Connect adapter</b><span id="chipVolt"></span></button>
+    <span id="chipProto" hidden></span>
+  </header>
+
+  <main>
+    <!-- HOME -->
+    <section id="v-home" class="active">
+      <div id="homeDue"></div>
+      <div class="hx-connbig" id="hxConn"></div>
+      <div class="hx-resume" id="homeLast"></div>
+      <div class="hx-cols">
+        <div><div class="sect hx-sect"><span>Recent diagnoses</span><button class="linkbtn" data-go="reports">View all</button></div><div class="hx-recent" id="hxRecent"></div></div>
+        <div><div class="sect">Tools</div>
+          <div class="hx-tools">
+            <button class="hx-tool" data-go="garage"><span class="ti"><i data-ic="users"></i></span><span class="tt"><b>Customers</b><small>Vehicles and service reminders</small></span><span class="chev"><i data-ic="chev"></i></span></button>
+            <button class="hx-tool" data-go="guide"><span class="ti"><i data-ic="book"></i></span><span class="tt"><b>Fix Guides</b><small>Step-by-step repair checks</small></span><span class="chev"><i data-ic="chev"></i></span></button>
+            <button class="hx-tool" data-go="recs"><span class="ti"><i data-ic="rec"></i></span><span class="tt"><b>Drive Recordings</b><small>Record and replay test drives</small></span><span class="chev"><i data-ic="chev"></i></span></button>
+            <button class="hx-tool" data-go="reports"><span class="ti"><i data-ic="report"></i></span><span class="tt"><b>Diagnosis History</b><small>All saved reports and scans</small></span><span class="chev"><i data-ic="chev"></i></span></button>
+            <button class="hx-tool" data-go="settings"><span class="ti"><i data-ic="gear"></i></span><span class="tt"><b>Settings</b><small>Adapter, garage logo, backup</small></span><span class="chev"><i data-ic="chev"></i></span></button>
+            <button class="hx-tool" data-go="term"><span class="ti"><i data-ic="term"></i></span><span class="tt"><b>Terminal</b><small>Advanced adapter commands</small></span><span class="chev"><i data-ic="chev"></i></span></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BRAND CATALOG -->
+    <section id="v-brands">
+      <div class="row" style="justify-content:space-between">
+        <div><h2>Select brand</h2><p class="sub" style="margin:0">Or use Smart Diagnosis on the home screen to read it from the car.</p></div>
+        <input type="text" id="brandSearch" placeholder="Search brand…" style="min-width:220px">
+      </div>
+      <div class="tabs" id="regionTabs"></div>
+      <div class="brandgrid" id="brandGrid"></div>
+    </section>
+
+    <!-- MODEL + YEAR -->
+    <section id="v-models">
+      <div class="row" style="justify-content:space-between">
+        <div><h2 id="modelTitle">Select model</h2><p class="sub" style="margin:0">Then pick the year.</p></div>
+        <input type="text" id="modelSearch" placeholder="Search model…" style="min-width:220px">
+      </div>
+      <div class="listgrid" id="modelGrid"></div>
+      <h3 style="margin:22px 0 10px">Year</h3>
+      <div class="yeargrid" id="yearGrid"></div>
+      <div class="row" style="margin-top:18px"><button class="btn primary" id="btnModelOk" disabled>Continue</button><span class="muted" id="modelPick"></span></div>
+    </section>
+
+    <!-- VEHICLE: MODE SELECT -->
+    <section id="v-vehicle">
+      <div class="vehcard" id="vehCardV"></div>
+      <div class="sect">What do you want to do?</div>
+      <div class="hub" id="hubGrid"></div>
+    </section>
+
+    <!-- SUB MENU -->
+    <section id="v-sub">
+      <div class="subhead" id="subHead"></div>
+      <div class="sect">Options</div>
+      <div class="hub" id="subGrid"></div>
+      <div id="subNote"></div>
+    </section>
+
+    <!-- PERFORMANCE TEST -->
+    <section id="v-perf">
+      <div class="subhead" id="perfHead"></div>
+      <div class="tbig">
+        <div class="meter"><div class="mv" id="pfSpeed">0</div><div class="mu">km/h</div><div class="mt" id="pfTime">0.00 s</div><div class="ms" id="pfMsg">Press Start</div>
+          <div class="row" style="justify-content:center;margin:16px 0 0"><button class="btn primary" id="pfStart">Start</button><button class="btn" id="pfStop" disabled>Cancel</button></div></div>
+        <div class="tside"><div class="tres" id="pfHow"></div><div class="tres" id="pfRes"></div></div>
+      </div>
+    </section>
+
+    <!-- BATTERY TESTS -->
+    <section id="v-btest">
+      <div class="subhead" id="btHead"></div>
+      <div class="tbig">
+        <div class="meter"><div class="mv" id="btVolt">--</div><div class="mu">volts</div><div class="mt" id="btRpm" style="font-size:22px"></div><div class="ms" id="btMsg">Press Start</div>
+          <canvas class="spark" id="btSpark"></canvas>
+          <div class="row" style="justify-content:center;margin:16px 0 0"><button class="btn primary" id="btStart">Start</button><button class="btn" id="btStop" disabled>Cancel</button></div></div>
+        <div class="tside"><div class="tres" id="btHow"></div><div id="btRes"></div></div>
+      </div>
+    </section>
+
+    <!-- INJECTOR WORKING TEST -->
+    <section id="v-injtest">
+      <div class="subhead" id="itHead"></div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" id="itStart">Start test</button><button class="btn" id="itStop" disabled>Cancel</button><span class="muted" id="itInfo"></span></div>
+      <div class="proc-steps" id="itSteps" style="margin:6px 0 0"></div>
+      <div id="itOut"></div>
+      <div id="itHist"></div>
+    </section>
+
+    <!-- SYSTEM SELECTION -->
+    <section id="v-syslist">
+      <div class="row" style="justify-content:space-between">
+        <div><h2>System selection</h2><p class="sub" style="margin:0">Engine is always available. Search to find the other modules on this car (11-bit CAN cars).</p></div>
+        <div class="row" style="margin:0"><button class="btn primary" id="btnQuickScan">Search modules</button><button class="btn" id="btnFullScanMods">Deep search</button><button class="btn" id="btnReadAllMods" disabled>Read all codes</button></div>
+      </div>
+      <div class="muted" id="modInfo" style="min-height:20px"></div>
+      <div class="progress" id="modProg"><i></i></div>
+      <div class="lrows" id="modList" style="margin-top:10px"></div>
+    </section>
+
+    <!-- SYSTEM FUNCTIONS -->
+    <section id="v-sysmenu">
+      <div class="vehcard" id="sysHead"></div>
+      <div class="sect">Functions</div>
+      <div class="lrows" id="fnList"></div>
+    </section>
+
+    <!-- SINGLE MODULE -->
+    <section id="v-module">
+      <div class="vehcard" id="modHead"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn primary" id="btnModCodes">Read codes</button>
+        <button class="btn danger" id="btnModClear">Clear codes</button>
+        <button class="btn" id="btnModInfo">Module info</button>
+        <button class="btn" id="btnModRename">Rename</button>
+      </div>
+      <div class="progress" id="modOneProg"><i></i></div>
+      <div id="modOut"></div>
+    </section>
+
+    <!-- MODE 06 -->
+    <section id="v-mode6">
+      <h2>Monitor Tests (Mode 06)</h2>
+      <p class="sub">Results of the engine computer's own self-tests: misfire counts per cylinder, catalyst, O2 sensors, EVAP and more. CAN cars only.</p>
+      <div class="row"><button class="btn primary" id="btnMode6">Run monitor tests</button><span class="muted" id="m6Info"></span></div>
+      <div class="progress" id="m6Prog"><i></i></div>
+      <div id="m6Out"><div class="card empty">Drive the car for a while first – tests only fill in after the engine has run them.</div></div>
+    </section>
+
+    <!-- INJECTOR CODES -->
+    <section id="v-injector">
+      <h2>Injector Codes</h2>
+      <p class="sub">Keep each car's injector correction codes (IMA / QR / C2I printed on the injector) and, where the ECU allows, read or write them.</p>
+      <div class="card">
+        <div class="row" style="margin:0">
+          <label class="muted">Cylinders <select id="injCyl"><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select></label>
+          <input type="text" id="injVeh" placeholder="Vehicle no. / VIN" style="flex:1;min-width:180px">
+          <button class="btn" id="btnInjSave">Save codes</button>
+          <button class="btn" id="btnInjLoad">Load saved</button>
+        </div>
+        <div id="injRows" style="margin-top:12px"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <b>ECU read / write (advanced)</b>
+        <p class="muted" style="margin:6px 0 10px">Every brand stores injector codes at its own data address (DID). Enter them from the service manual for this engine. Most ECUs also need the brand's security key to write – if so, REVIX will tell you and stop. Engine OFF, ignition ON, battery above 12 V.</p>
+        <div class="row" style="margin:0">
+          <label class="muted">Module TX <input type="text" id="injTx" value="7E0" style="width:80px"></label>
+          <label class="muted">RX <input type="text" id="injRx" value="7E8" style="width:80px"></label>
+          <label class="muted">DID cyl 1 <input type="text" id="injDid" placeholder="e.g. 0130" style="width:110px"></label>
+          <label class="muted">Step <input type="text" id="injStep" value="1" style="width:60px"></label>
+          <label class="muted">Format <select id="injFmt"><option value="ascii">Text (ASCII)</option><option value="hex">Hex bytes</option></select></label>
+        </div>
+        <div class="row" style="margin:12px 0 0">
+          <button class="btn" id="btnInjRead">Read from ECU</button>
+          <button class="btn danger" id="btnInjWrite">Write to ECU</button>
+          <span class="muted" id="injInfo"></span>
+        </div>
+        <div class="progress" id="injProg"><i></i></div>
+      </div>
+    </section>
+
+    <!-- HEALTH CHECK -->
+    <section id="v-health">
+      <div class="row" style="justify-content:space-between">
+        <div><h2>Vehicle Health Check</h2><p class="sub" style="margin:0">Scans every system in one go. Ignition ON – engine running gives the most complete report.</p></div>
+        <div class="row" style="margin:0">
+          <button class="btn primary" id="btnHealthRun">Start health scan</button>
+          <button class="btn" id="btnHealthPrint" disabled hidden>Print / PDF</button>
+          <button class="btn" id="btnHealthSave" disabled hidden>Download report</button>
+          <button class="btn" id="btnHealthShare" disabled hidden>Share on WhatsApp</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <input type="text" id="hCust" placeholder="Customer name" style="flex:1;min-width:150px">
+        <input type="text" id="hReg" list="regList" placeholder="Vehicle number (picks saved customer)" style="flex:1;min-width:150px">
+        <input type="text" id="hKm" placeholder="Odometer km" style="width:130px">
+      </div>
+      <div class="steps" id="hSteps"></div>
+      <div id="hOut"></div>
+    </section>
+
+    <!-- GARAGE -->
+    <section id="v-garage">
+      <div class="row" style="justify-content:space-between">
+        <div><h2>Customers & Vehicles</h2><p class="sub" style="margin:0">Saved on this tablet. Make a backup in Settings now and then.</p></div>
+        <div class="row" style="margin:0"><input type="text" id="gSearch" placeholder="Search number, name, phone…" style="min-width:220px"><button class="btn primary" id="btnGAdd">+ Add vehicle</button></div>
+      </div>
+      <div id="gDue"></div>
+      <div id="gList" class="codes" style="margin-top:12px"></div>
+    </section>
+
+    <section id="v-gvehicle">
+      <h2 style="margin-bottom:12px">Customer vehicle</h2>
+      <div class="card">
+        <div class="fgrid">
+          <label>Vehicle number<input type="text" id="gvReg" style="text-transform:uppercase"></label>
+          <label>Owner name<input type="text" id="gvOwner"></label>
+          <label>Phone (WhatsApp)<input type="text" id="gvPhone" inputmode="tel"></label>
+          <label>Brand<input type="text" id="gvBrand" list="brandList"></label>
+          <label>Model<input type="text" id="gvModel"></label>
+          <label>Year<input type="number" id="gvYear"></label>
+          <label>VIN<input type="text" id="gvVin" style="text-transform:uppercase"></label>
+          <label>Odometer km<input type="number" id="gvKm"></label>
+          <label>Next service date<input type="date" id="gvNextDate"></label>
+          <label>Next service km<input type="number" id="gvNextKm"></label>
+        </div>
+        <label class="muted" style="display:block;margin-top:10px;font-size:13px">Notes<textarea id="gvNotes" rows="2" style="width:100%;margin-top:4px"></textarea></label>
+        <div class="row" style="margin:12px 0 0">
+          <button class="btn primary" id="btnGvSave">Save</button>
+          <button class="btn" id="btnGvScan">Use for health check</button>
+          <button class="btn" id="btnGvWa" style="background:#16a34a;border-color:#16a34a;color:#fff">WhatsApp service reminder</button>
+          <button class="btn" id="btnGvCall">Call</button>
+          <button class="btn danger" id="btnGvDel">Delete</button>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <b>Add work done / service</b>
+        <div class="fgrid" style="margin-top:10px">
+          <label>Date<input type="date" id="gsDate"></label>
+          <label>Odometer km<input type="number" id="gsKm"></label>
+          <label>Amount ₹<input type="number" id="gsAmt"></label>
+          <label>Next service date<input type="date" id="gsNextDate"></label>
+          <label>Next service km<input type="number" id="gsNextKm"></label>
+        </div>
+        <label class="muted" style="display:block;margin-top:10px;font-size:13px">Work done<textarea id="gsWork" rows="2" style="width:100%;margin-top:4px" placeholder="e.g. Oil + filter change, front brake pads, P0302 – replaced coil 2"></textarea></label>
+        <div class="row" style="margin:12px 0 0"><button class="btn primary" id="btnGsAdd">Add to history</button></div>
+      </div>
+      <h3 style="margin-top:20px">History</h3>
+      <div id="gvHist" class="codes"></div>
+    </section>
+
+    <!-- RECORDINGS -->
+    <section id="v-recs">
+      <h2>Drive Recordings</h2>
+      <p class="sub">Record live data on a test drive (Dashboard → Record drive, or Live Data → Start recording), then play it back here to find the moment a problem happens.</p>
+      <div id="recList" class="codes"></div>
+      <div id="recPlayer" style="display:none;margin-top:18px">
+        <h3 id="recTitle" style="margin:0 0 8px"></h3>
+        <div class="row" id="recSel"></div>
+        <canvas id="recChart" style="height:360px"></canvas>
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" id="recPlay">▶ Play</button>
+          <select id="recSpeed"><option value="1">1×</option><option value="2">2×</option><option value="5" selected>5×</option><option value="10">10×</option></select>
+          <input type="range" id="recSlider" min="0" max="1000" value="0" style="flex:1;min-width:200px">
+          <span class="muted" id="recTime">0:00</span>
+        </div>
+        <div class="card" style="padding:0;margin-top:12px"><table><tbody id="recVals"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- FIX GUIDES -->
+    <section id="v-guide">
+      <div class="row" style="justify-content:space-between">
+        <div><h2>Fix Guides</h2><p class="sub" style="margin:0">Step-by-step checks for common fault codes. Always confirm with the service manual for the exact car.</p></div>
+        <div class="row" style="margin:0"><input type="text" id="guideCode" placeholder="Enter code, e.g. P0302" style="text-transform:uppercase;width:200px"><button class="btn primary" id="btnGuideGo">Show guide</button></div>
+      </div>
+      <div id="guideOut" class="guide"></div>
+    </section>
+
+    <!-- REPORTS -->
+    <section id="v-reports">
+      <h2>Diagnosis history</h2>
+      <div class="seg"><button class="on" data-rt="scans">Scan reports</button><button data-rt="recs">Drive recordings</button></div>
+      <div id="histOut" class="codes"></div>
+    </section>
+
+    <!-- DASHBOARD -->
+    <section id="v-dash">
+      <div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn small" id="btnRecDash">● Record drive</button></div>
+      <div class="grid gauges" id="gauges"></div>
+      <div class="grid tiles" id="tiles"></div>
+      <p class="muted" id="dashHint" style="margin-top:14px">Tap <b>Connect</b> to link your OBD adapter, or try <b>Demo mode</b> from the Connect menu.</p>
+    </section>
+
+    <!-- LIVE DATA -->
+    <section id="v-live">
+      <h2>Live Data</h2>
+      <p class="sub">Every sensor this car reports. Tick the ones to read; fewer ticks = faster refresh.</p>
+      <div class="row">
+        <button class="btn small" id="liveAll">Select all</button>
+        <button class="btn small" id="liveNone">Clear</button>
+        <button class="btn small" id="btnRec">● Start recording</button>
+        <button class="btn small" id="btnCsv" disabled>Export CSV</button>
+        <span class="muted" id="recInfo"></span>
+      </div>
+      <div class="card" style="padding:0;overflow:auto;max-height:calc(100vh - 230px)">
+        <table><thead><tr><th style="width:44px"></th><th>Sensor</th><th>Value</th><th>Unit</th><th>Min</th><th>Max</th><th>PID</th></tr></thead>
+        <tbody id="liveBody"><tr><td colspan="7" class="empty">Connect to a car to see its sensors.</td></tr></tbody></table>
+      </div>
+    </section>
+
+    <!-- GRAPHS -->
+    <section id="v-graph">
+      <h2>Graphs</h2>
+      <p class="sub">Up to 4 sensors on one chart, last 2 minutes. Each line uses its own scale.</p>
+      <div class="row" id="graphSel"></div>
+      <canvas id="chart"></canvas>
+      <div class="legend" id="legend"></div>
+    </section>
+
+    <!-- CODES -->
+    <section id="v-codes">
+      <h2>Fault Codes</h2>
+      <p class="sub">Stored, pending and permanent trouble codes from the engine computer.</p>
+      <div class="row">
+        <button class="btn primary" id="btnReadCodes">Read codes</button>
+        <button class="btn danger" id="btnClearCodes">Clear codes</button>
+        <span class="muted" id="codesInfo"></span>
+      </div>
+      <div class="progress" id="codesProg"><i></i></div>
+      <div id="codesOut"><div class="card empty">No scan yet.</div></div>
+    </section>
+
+    <!-- READINESS -->
+    <section id="v-ready">
+      <h2>Readiness Monitors</h2>
+      <p class="sub">Self-tests the engine computer runs. All "Complete" is what you want before a PUC/emission test.</p>
+      <div class="row"><button class="btn primary" id="btnReady">Check readiness</button></div>
+      <div id="readyOut"><div class="card empty">No check yet.</div></div>
+    </section>
+
+    <!-- FREEZE -->
+    <section id="v-freeze">
+      <h2>Freeze Frame</h2>
+      <p class="sub">Sensor snapshot saved at the moment a fault code was set.</p>
+      <div class="row"><button class="btn primary" id="btnFreeze">Read freeze frame</button></div>
+      <div class="progress" id="freezeProg"><i></i></div>
+      <div id="freezeOut"><div class="card empty">No data yet.</div></div>
+    </section>
+
+    <!-- INFO -->
+    <section id="v-info">
+      <h2>Vehicle Info</h2>
+      <p class="sub">VIN, calibration and adapter details.</p>
+      <div class="row"><button class="btn primary" id="btnInfo">Read vehicle info</button></div>
+      <div class="progress" id="infoProg"><i></i></div>
+      <div class="card"><div class="kv" id="infoOut"><div>Status</div><div>Not read yet</div></div></div>
+    </section>
+
+    <!-- REPORT -->
+    <section id="v-report">
+      <h2>Scan Report</h2>
+      <p class="sub">Runs a full scan and makes a printable report (Print → Save as PDF to share on WhatsApp).</p>
+      <div class="card" style="margin-bottom:14px">
+        <div class="row" style="margin:0">
+          <input type="text" id="repCust" placeholder="Customer name" style="flex:1;min-width:160px">
+          <input type="text" id="repReg" list="regList" placeholder="Vehicle number (e.g. KA01AB1234)" style="flex:1;min-width:160px">
+          <input type="text" id="repKm" placeholder="Odometer km" style="width:140px">
+        </div>
+        <textarea id="repNotes" placeholder="Mechanic notes" style="width:100%;margin-top:10px;min-height:70px;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px;font:inherit"></textarea>
+        <div class="row" style="margin:12px 0 0">
+          <button class="btn primary" id="btnFullScan">Run full scan</button>
+          <button class="btn" id="btnPrint" disabled>Print / Save PDF</button>
+          <button class="btn" id="btnSaveRep" disabled>Download report</button>
+          <button class="btn" id="btnRepShare" disabled style="background:#16a34a;border-color:#16a34a;color:#fff">Share on WhatsApp</button>
+        </div>
+        <div class="progress" id="repProg"><i></i></div>
+      </div>
+      <div id="repOut"></div>
+    </section>
+
+    <!-- TERMINAL -->
+    <section id="v-term">
+      <h2>Terminal</h2>
+      <p class="sub">Send raw ELM327 / OBD commands. For advanced use.</p>
+      <div class="row">
+        <button class="btn small qcmd">ATI</button><button class="btn small qcmd">ATRV</button><button class="btn small qcmd">ATDP</button>
+        <button class="btn small qcmd">0100</button><button class="btn small qcmd">0101</button><button class="btn small qcmd">03</button><button class="btn small qcmd">0902</button>
+        <button class="btn small" id="termClear">Clear</button>
+      </div>
+      <div class="term" id="term"></div>
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="termIn" placeholder="e.g. 010C" style="flex:1" autocomplete="off" autocapitalize="characters">
+        <button class="btn primary" id="termSend">Send</button>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="v-settings">
+      <h2>Settings</h2>
+      <p class="sub">Saved on this tablet.</p>
+      <div class="card"><div class="kv">
+        <div>OBD protocol</div><div><select id="setProto">
+          <option value="0">Automatic (recommended)</option>
+          <option value="6">ISO 15765-4 CAN 11-bit 500k (most cars 2012+)</option>
+          <option value="7">ISO 15765-4 CAN 29-bit 500k</option>
+          <option value="8">ISO 15765-4 CAN 11-bit 250k</option>
+          <option value="9">ISO 15765-4 CAN 29-bit 250k</option>
+          <option value="5">ISO 14230-4 KWP fast init (older Maruti/Hyundai)</option>
+          <option value="4">ISO 14230-4 KWP 5-baud init</option>
+          <option value="3">ISO 9141-2</option>
+          <option value="1">SAE J1850 PWM</option>
+          <option value="2">SAE J1850 VPW</option>
+        </select></div>
+        <div>USB cable baud rate</div><div><select id="setBaud">
+          <option>9600</option><option selected>38400</option><option>57600</option><option>115200</option><option>230400</option><option>500000</option>
+        </select></div>
+        <div>Fast CAN mode</div><div><label><input type="checkbox" id="setFast"> Faster refresh on CAN cars (turn off if values freeze or show errors)</label></div>
+        <div>Extra delay between reads</div><div><input type="number" id="setDelay" min="0" max="2000" step="50" style="width:110px"> ms</div>
+        <div>Keep screen on</div><div><label><input type="checkbox" id="setWake"> While connected</label></div>
+        <div>Garage name (on reports)</div><div><input type="text" id="setGarage" style="width:100%"></div>
+        <div>Garage logo (on reports)</div><div><div class="row" style="margin:0"><img id="logoPrev" class="logo-prev" style="display:none"><input type="file" id="setLogo" accept="image/*"><button class="btn small" id="btnLogoDel">Remove</button></div></div>
+        <div>Garage phone</div><div><input type="text" id="setGPhone" style="width:100%"></div>
+        <div>Garage address</div><div><input type="text" id="setGAddr" style="width:100%"></div>
+        <div>Backup</div><div class="row" style="margin:0"><button class="btn small" id="btnBackup">Download backup</button><label class="btn small" style="cursor:pointer">Restore backup<input type="file" id="setRestore" accept=".json,application/json" style="display:none"></label></div>
+        <div>Extra Bluetooth service UUID</div><div><input type="text" id="setUuid" placeholder="Only if your adapter is not found, e.g. 0000fff0-0000-1000-8000-00805f9b34fb" style="width:100%"></div>
+      </div></div>
+      <div class="card" style="margin-top:14px">
+        <b>Adapter tips</b>
+        <ul class="muted" style="margin:8px 0 0;padding-left:18px">
+          <li><b>Bluetooth LE adapters</b> (most new ELM327 "BLE" / iOS-compatible dongles): use <i>Bluetooth</i>. Don't pair in Android settings first; pick it from the list here.</li>
+          <li><b>USB cable adapters</b>: plug into the tablet with an OTG adapter and use <i>USB cable</i>. Needs a recent Chrome on Android.</li>
+          <li><b>Old Bluetooth (classic) dongles</b>: pair in Android settings with PIN 1234 or 0000, then try <i>USB / Serial</i> (newer Chrome shows paired devices there).</li>
+          <li>Ignition must be ON (engine running for live data). If it fails, set the protocol manually above.</li>
+          <li><b>Best adapters for REVIX Pro:</b> genuine STN-chip Bluetooth LE adapters such as <b>OBDLink CX</b>, or genuine <b>vLinker</b> BLE models. Cheap ELM327 clones often fail the All Systems Scan and cannot write long injector codes.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+<datalist id="regList"></datalist><datalist id="brandList"></datalist>
+</div>
+
+<!-- CONNECT MODAL -->
+<div class="proc" id="procOv"><div class="proc-in">
+  <div class="proc-ring"><svg class="sp" viewBox="0 0 132 132" fill="none"><circle cx="66" cy="66" r="62" stroke="currentColor" stroke-opacity=".15" stroke-width="4"/><path d="M66 4a62 62 0 0162 62" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg><span class="pi" id="procIc"></span></div>
+  <h2 id="procTitle">Connecting</h2><div class="muted" id="procSub"></div>
+  <div class="proc-steps" id="procSteps"></div>
+  <div class="proc-end" id="procEnd"></div>
+</div></div>
+<div class="modal-bg" id="connModal">
+  <div class="modal">
+    <h3>Connect adapter</h3>
+    <div class="muted">Plug the OBD adapter into the car and turn the ignition ON.</div>
+    <div class="conn-opts">
+      <button class="conn-opt" id="optBle"><span class="big">ᛒ</span><div><b>Bluetooth</b><small id="bleNote">ELM327 Bluetooth LE adapters</small></div></button>
+      <button class="conn-opt" id="optSerial"><span class="big">⎍</span><div><b>USB / Serial cable</b><small id="serNote">ELM327 USB cable via OTG, or paired classic Bluetooth</small></div></button>
+      <button class="conn-opt" id="optDemo"><span class="big">▶</span><div><b>Demo mode</b><small>Simulated car to try every screen</small></div></button>
+    </div>
+    <div class="progress" id="connProg"><i></i></div>
+    <div class="muted" id="connStatus" style="min-height:20px;margin-top:8px"></div>
+    <div style="text-align:right;margin-top:8px"><button class="btn" id="connCancel">Close</button></div>
+  </div>
+</div>
+
+<!-- CONFIRM MODAL -->
+<div class="modal-bg" id="cfmModal">
+  <div class="modal">
+    <h3 id="cfmTitle">Are you sure?</h3>
+    <div class="muted" id="cfmText"></div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">
+      <button class="btn" id="cfmNo">Cancel</button>
+      <button class="btn danger" id="cfmYes">Yes</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div id="printArea"></div>
+
+<script src="app1.js"></script>
+<script src="app2.js"></script>
+<script src="app3.js"></script>
+<script src="app4.js"></script>
+<script src="app5.js"></script>
+<script src="app6.js"></script>
+</body>
+</html>

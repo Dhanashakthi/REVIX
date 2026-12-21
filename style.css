@@ -416,3 +416,6 @@ button.chip{font:inherit;font-size:13px;cursor:pointer}
 .chip .sm{display:none}
 @media (max-width:560px){header{padding:0 10px;gap:8px}.htitle{flex:none}.lm-sub,.wordmark{display:none}.connpill #connText{display:none}.connpill{padding:0 12px}
   .chip .lg{display:none}.chip .sm{display:inline}.chip.mil.show{display:flex!important;padding:6px 9px}.chip.lowbat.show{padding:6px 9px}#btnTheme{width:36px}}
+
+.fuelrow{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.fuelrow select{font:inherit;font-size:13.5px;font-weight:700;color:var(--text);background:var(--panel2);border:1px solid var(--gold-line);border-radius:10px;padding:6px 10px}

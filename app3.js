@@ -1,3 +1,29 @@
+const fuelOK = it => !it.fuel || !fuelOf() || it.fuel === (isDiesel() ? 'diesel' : 'petrol') || (it.fuel === 'petrol' && !isDiesel());
+function tileHTML(it, i, grp){
+  if (isDiesel() && it.sd) it = Object.assign({}, it, { s: it.sd });
+  const badge = it.lock ? `<span class="badge pill">${ic('lock', 13)}</span>` : it.badge === 'codes' && state.lastCodes ? (n => `<span class="badge pill ${n ? 'bad' : 'ok'}">${n ? n + ' fault' + (n > 1 ? 's' : '') : 'OK'}</span>`)(state.lastCodes.stored.length + state.lastCodes.pending.length) : '';
+  return `<button class="hubt ${it.gold ? 'gold' : ''} ${it.lock ? 'locked' : ''}" data-${grp}="${i}">${badge}<span class="hi">${ic(it.ic, 26)}</span><b>${esc(it.t)}</b><small>${esc(it.lock || it.s)}</small></button>`;
+}
+function runItem(it){
+  if (it.lock) return toast(it.t + ': ' + it.lock, true);
+  if (it.sub) return openSub(it.sub);
+  if (it.fn) return it.fn();
+  launch(it.go);
+}
+function renderHub(){
+  const g = $('#hubGrid'); if (!g) return;
+  g.innerHTML = HUB.map((it, i) => tileHTML(it, i, 'hub')).join('');
+  $$('#hubGrid [data-hub]').forEach(b => b.onclick = () => runItem(HUB[+b.dataset.hub]));
+}
+function openSub(key){
+  const S = SUBS[key]; state.subKey = key;
+  $('#subHead').innerHTML = `<span class="hi">${ic(S.ic, 30)}</span><div><h2>${esc(S.t)}</h2><p>${esc(S.s)}${fuelOf() ? ' · ' + esc(FUEL_NAMES[fuelOf()]) + ' engine' : ''}</p></div>`;
+  $('#subGrid').innerHTML = S.items.map((it, i) => fuelOK(it) ? tileHTML(it, i, 'si') : '').join('');
+  $$('#subGrid [data-si]').forEach(b => b.onclick = () => runItem(S.items[+b.dataset.si]));
+  $('#subNote').innerHTML = S.note ? `<div class="subnote">${esc(S.note)}</div>` : '';
+  VIEW_NAMES.sub = S.t;
+  go('sub');
+}
 function testHead(sel, icn, t, sub){ $(sel).innerHTML = `<span class="hi">${ic(icn, 30)}</span><div><h2>${esc(t)}</h2><p>${esc(sub)}</p></div>`; }
 function vinKey(){ return (state.vehicle && (state.vehicle.vin || vehLabel(state.vehicle))) || 'car'; }
 async function sampleVolt(){ const r = await state.elm.send('ATRV', 2000); const m = (r[0]||'').match(/([\d.]+)/); return m ? parseFloat(m[1]) : null; }
@@ -170,9 +196,11 @@ async function runBTest(){
 
 /* ---------- injector working test ---------- */
 function openInjTest(mode, scrollHist){
-  state.itMode = mode; VIEW_NAMES.injtest = mode === 'trim' ? 'Fuel Trim Check' : 'Injector Working Test';
-  testHead('#itHead', mode === 'trim' ? 'drop' : 'wave', VIEW_NAMES.injtest, mode === 'trim' ? 'Lean or rich running at idle and at 2,500 rpm' : 'Misfire count per cylinder plus fuel trims at idle and 2,500 rpm');
-  const steps = (mode === 'trim' ? [] : [['mis', 'Misfire count per cylinder']]).concat([['run', 'Engine running check'], ['idle', 'Fuel trims at idle (10 s)'], ['rev', 'Fuel trims at 2,500 rpm (hold 10 s)']]);
+  const D = isDiesel();
+  state.itMode = mode; VIEW_NAMES.injtest = mode === 'trim' ? (D ? 'Rail Pressure Check' : 'Fuel Trim Check') : 'Injector Working Test' + (D ? ' (diesel)' : '');
+  testHead('#itHead', mode === 'trim' ? 'drop' : 'wave', VIEW_NAMES.injtest, D ? (mode === 'trim' ? 'Common-rail pressure steadiness at idle and 2,500 rpm' : 'Misfire count per cylinder plus rail pressure at idle and 2,500 rpm') : mode === 'trim' ? 'Lean or rich running at idle and at 2,500 rpm' : 'Misfire count per cylinder plus fuel trims at idle and 2,500 rpm');
+  const what = D ? 'Rail pressure' : 'Fuel trims';
+  const steps = (mode === 'trim' ? [] : [['mis', 'Misfire count per cylinder']]).concat([['run', 'Engine running check'], ['idle', what + ' at idle (10 s)'], ['rev', what + ' at 2,500 rpm (hold 10 s)']]);
   if (mode !== 'trim') steps.unshift(steps.splice(1, 1)[0]);
   $('#itSteps').innerHTML = steps.map(([id, t]) => `<div class="pstep wait" data-ps="${id}"><span class="pd">${ic('check', 15)}</span><span class="pt">${esc(t)}<small></small></span></div>`).join('');
   $('#itOut').innerHTML = ''; $('#itInfo').textContent = 'Warm engine (fan has run once) gives the best result.';
@@ -183,7 +211,7 @@ function openInjTest(mode, scrollHist){
 function itSet(id, cls, note){ const el = $(`#itSteps [data-ps="${id}"]`); if (!el) return; el.className = 'pstep ' + cls; el.querySelector('.pd').innerHTML = cls === 'fail' ? '×' : ic('check', 15); if (note != null) el.querySelector('small').textContent = note; }
 function renderInjHist(){
   const all = load('injtests', []).filter(r => r.key === vinKey()).slice(0, 8);
-  $('#itHist').innerHTML = `<div class="sect">Before / after cleaning – saved results for this car</div>` + (all.length ? `<div class="card" style="padding:0;overflow:auto"><table><thead><tr><th>Date</th><th>Idle trim B1</th><th>2,500 rpm trim B1</th><th>Misfires (per cylinder)</th><th>Result</th></tr></thead><tbody>${all.map(r => `<tr><td>${new Date(r.date).toLocaleString()}</td><td class="num">${r.idle != null ? fmtTrim(r.idle) : '—'}</td><td class="num">${r.rev != null ? fmtTrim(r.rev) : '—'}</td><td>${r.mis ? Object.entries(r.mis).map(([c, v]) => 'C' + c + ': ' + v).join(' · ') : '—'}</td><td><span class="pill ${r.cls}">${esc(r.short)}</span></td></tr>`).join('')}</tbody></table></div><p class="muted" style="font-size:13px">Run the test before cleaning, clean the injectors, drive 10–15 minutes, then run it again and compare.</p>` : '<div class="card empty">No saved tests yet. Each finished test is saved here so you can compare before and after cleaning.</div>');
+  $('#itHist').innerHTML = `<div class="sect">Before / after cleaning – saved results for this car</div>` + (all.length ? `<div class="card" style="padding:0;overflow:auto"><table><thead><tr><th>Date</th><th>Idle (trim or rail)</th><th>2,500 rpm (trim or rail)</th><th>Misfires (per cylinder)</th><th>Result</th></tr></thead><tbody>${all.map(r => `<tr><td>${new Date(r.date).toLocaleString()}</td><td class="num">${r.idle != null ? (r.diesel ? r.idle.toFixed(1) + ' MPa' : fmtTrim(r.idle)) : '—'}</td><td class="num">${r.rev != null ? (r.diesel ? r.rev.toFixed(1) + ' MPa' : fmtTrim(r.rev)) : '—'}</td><td>${r.mis ? Object.entries(r.mis).map(([c, v]) => 'C' + c + ': ' + v).join(' · ') : '—'}</td><td><span class="pill ${r.cls}">${esc(r.short)}</span></td></tr>`).join('')}</tbody></table></div><p class="muted" style="font-size:13px">Run the test before cleaning, clean the injectors, drive 10–15 minutes, then run it again and compare.</p>` : '<div class="card empty">No saved tests yet. Each finished test is saved here so you can compare before and after cleaning.</div>');
 }
 const fmtTrim = v => (v > 0 ? '+' : '') + v.toFixed(1) + ' %';
 async function runInjTest(){
@@ -209,7 +237,18 @@ async function runInjTest(){
       }
     }
     if (!ok()) throw new Error('Cancelled');
+    const D = isDiesel();
+    const railPid = ['59','23','22'].find(p => !state.supported.size || sup(p));
+    const rail = async (secs, id) => {
+      if (!railPid) return { rail:null };
+      const vs = []; const t0 = Date.now();
+      while (ok() && Date.now() - t0 < secs * 1000){ const v = await readPid(railPid).catch(() => null); if (v != null) vs.push(v / 1000); itSet(id, 'run', 'Sampling… ' + Math.ceil(secs - (Date.now() - t0) / 1000) + ' s'); await sleep(isDemo() ? 120 : 0); }
+      if (!vs.length) return { rail:null };
+      const avg = vs.reduce((a, b) => a + b, 0) / vs.length;
+      return { rail:avg, spread: avg ? (Math.max(...vs) - Math.min(...vs)) / avg * 100 : 0 };
+    };
     const trims = async (secs, id) => {
+      if (D){ const r = await rail(secs, id); return { b1:null, b2:null, rail:r.rail, spread:r.spread }; }
       const pids = ['06','07','08','09'].filter(p => !state.supported.size || sup(p)), acc = {}; const t0 = Date.now();
       while (ok() && Date.now() - t0 < secs * 1000){
         for (const p of pids){ const v = await readPid(p).catch(() => null); if (v != null) (acc[p] = acc[p] || []).push(v); }
@@ -223,15 +262,18 @@ async function runInjTest(){
     };
     state.busy = true;
     itSet('idle', 'run');
-    const idle = await trims(10, 'idle'); R.idle = idle.b1; R.idle2 = idle.b2;
+    const idle = await trims(10, 'idle'); R.idle = idle.b1; R.idle2 = idle.b2; R.railI = idle.rail; R.sprI = idle.spread;
     if (!ok()) throw new Error('Cancelled');
-    itSet('idle', idle.b1 == null ? 'skip' : 'done', idle.b1 == null ? 'Fuel trims not reported' : 'Bank 1 total ' + fmtTrim(idle.b1) + (idle.b2 != null ? ' · Bank 2 ' + fmtTrim(idle.b2) : ''));
+    if (D) itSet('idle', idle.rail == null ? 'skip' : 'done', idle.rail == null ? 'This car does not report rail pressure' : idle.rail.toFixed(1) + ' MPa average · swing ' + idle.spread.toFixed(0) + ' %');
+    else itSet('idle', idle.b1 == null ? 'skip' : 'done', idle.b1 == null ? 'Fuel trims not reported' : 'Bank 1 total ' + fmtTrim(idle.b1) + (idle.b2 != null ? ' · Bank 2 ' + fmtTrim(idle.b2) : ''));
     itSet('rev', 'run', 'Raise to about 2,500 rpm and hold');
     if (isDemo()) setTimeout(() => { if (state.t && state.itRun) state.t.rpmHold = 2500; }, 1200);
     let t0 = Date.now(), inband = 0;
     while (ok() && Date.now() - t0 < 30000 && inband < 4){ const r = await readPid('0C').catch(() => null); if (r == null) break; inband = r > 2000 && r < 3300 ? inband + 1 : 0; itSet('rev', 'run', 'Raise to about 2,500 rpm and hold · now ' + Math.round(r) + ' rpm'); await sleep(200); }
     if (!ok()) throw new Error('Cancelled');
-    if (inband >= 4){ const rev = await trims(10, 'rev'); R.rev = rev.b1; R.rev2 = rev.b2; itSet('rev', 'done', rev.b1 == null ? 'not reported' : 'Bank 1 total ' + fmtTrim(rev.b1) + (rev.b2 != null ? ' · Bank 2 ' + fmtTrim(rev.b2) : '')); }
+    if (inband >= 4){ const rev = await trims(10, 'rev'); R.rev = rev.b1; R.rev2 = rev.b2; R.railR = rev.rail; R.sprR = rev.spread;
+      if (D) itSet('rev', 'done', rev.rail == null ? 'not reported' : rev.rail.toFixed(1) + ' MPa average · swing ' + rev.spread.toFixed(0) + ' %');
+      else itSet('rev', 'done', rev.b1 == null ? 'not reported' : 'Bank 1 total ' + fmtTrim(rev.b1) + (rev.b2 != null ? ' · Bank 2 ' + fmtTrim(rev.b2) : '')); }
     else itSet('rev', 'skip', 'Engine speed not held – idle result only');
     // ---- verdict ----
     const out = []; let cls = 'ok', short = 'Good';
@@ -239,7 +281,7 @@ async function runInjTest(){
     if (R.mis){
       const vals = Object.values(R.mis), worst = Math.max(...vals);
       const bad = Object.entries(R.mis).filter(([, v]) => v >= 5 && v === worst);
-      if (bad.length && worst >= 5){ lvl('bad'); bad.forEach(([c, v]) => out.push(['bad', `Cylinder ${c}: ${v} misfires`, `Much higher than the others. Swap this cylinder\u2019s injector with a neighbour (or coil/plug first – cheaper). If the misfire moves with the injector, the injector is faulty or clogged.`])); short = 'Cylinder ' + bad.map(b => b[0]).join(', '); }
+      if (bad.length && worst >= 5){ lvl('bad'); bad.forEach(([c, v]) => out.push(['bad', `Cylinder ${c}: ${v} misfires`, D ? `Much higher than the others. Do an injector back-leak test and check the glow plug of cylinder ${c}. If you swap injectors, write the correct injector codes afterwards.` : `Much higher than the others. Swap this cylinder\u2019s injector with a neighbour (or coil/plug first – cheaper). If the misfire moves with the injector, the injector is faulty or clogged.`])); short = 'Cylinder ' + bad.map(b => b[0]).join(', '); }
       else out.push(['ok', 'All cylinders firing evenly', 'No cylinder shows a misfire problem.']);
     }
     const judge = (i, r, bank) => {
@@ -250,11 +292,22 @@ async function runInjTest(){
       else if (loI || loR){ lvl(i < -20 || (r || 0) < -20 ? 'bad' : 'warn'); out.push(['warn', `${bank}: running rich (${fmtTrim(i)}${r != null ? ' idle, ' + fmtTrim(r) + ' at 2,500' : ''})`, 'Too much fuel – a leaking / dripping injector, high fuel pressure or a stuck purge valve.']); if (short === 'Good') short = 'Rich'; }
       else out.push(['ok', `${bank}: fuel mixture normal (${fmtTrim(i)}${r != null ? ' idle, ' + fmtTrim(r) + ' at 2,500' : ''})`, 'Total fuel trim within ±10 % – injectors are delivering the right amount of fuel.']);
     };
-    judge(R.idle, R.rev, 'Bank 1'); judge(R.idle2, R.rev2, 'Bank 2');
+    if (D){
+      if (R.railI == null) out.push(['warn', 'Rail pressure not reported', 'This diesel does not share rail pressure over standard OBD. Use the injector back-leak test to check injectors.']);
+      else {
+        const jr = (avg, spr, where, lo) => {
+          if (avg < lo){ lvl('bad'); out.push(['bad', `Low rail pressure ${where} (${avg.toFixed(1)} MPa)`, 'Clogged fuel filter, air in fuel, weak supply / high-pressure pump, or injectors leaking back too much. Replace the filter, bleed air, then do a back-leak test.']); if (short === 'Good') short = 'Low rail'; }
+          else if (spr > 15){ lvl('warn'); out.push(['warn', `Rail pressure unsteady ${where} (swings ${spr.toFixed(0)} %)`, 'Air or water in the fuel, a sticking pressure regulator, or an injector leaking back. Drain the filter and do a back-leak test.']); if (short === 'Good') short = 'Unsteady rail'; }
+          else out.push(['ok', `Rail pressure good ${where} (${avg.toFixed(1)} MPa, swing ${spr.toFixed(0)} %)`, 'Pressure is steady – the pump and injectors are holding pressure.']);
+        };
+        jr(R.railI, R.sprI, 'at idle', 20);
+        if (R.railR != null) jr(R.railR, R.sprR, 'at 2,500 rpm', 40);
+      }
+    } else { judge(R.idle, R.rev, 'Bank 1'); judge(R.idle2, R.rev2, 'Bank 2'); }
     if (R.idle != null && R.idle2 != null && Math.abs(R.idle - R.idle2) > 10){ lvl('warn'); out.push(['warn', 'Banks are different', 'One side of the engine is much leaner/richer – check injectors and intake gasket on that bank.']); }
-    const head = cls === 'ok' ? ['ok', mode === 'trim' ? 'Fuel system looks good' : 'Injectors look good', 'No sign of a clogged, leaking or weak injector.'] : cls === 'warn' ? ['warn', 'Something to check', 'See the details below.'] : ['bad', 'Problem found', 'See the details below.'];
+    const head = cls === 'ok' ? ['ok', mode === 'trim' ? 'Fuel system looks good' : 'Injectors look good', D ? 'Diesel fuel system: no sign of a leaking or weak injector.' : 'No sign of a clogged, leaking or weak injector.'] : cls === 'warn' ? ['warn', 'Something to check', 'See the details below.'] : ['bad', 'Problem found', 'See the details below.'];
     $('#itOut').innerHTML = verdictHTML(...head) + out.map(o => verdictHTML(...o)).join('') + `<div class="row" style="margin-top:12px"><button class="btn small" data-guide="P0201">Injector guide</button><button class="btn small" data-guide="P0171">Lean guide</button><button class="btn small" data-guide="P0172">Rich guide</button></div>`;
-    const all = load('injtests', []); all.unshift({ key:vinKey(), date:new Date().toISOString(), mode, idle:R.idle, rev:R.rev, mis:R.mis, cls, short: cls === 'ok' ? 'Good' : short });
+    const all = load('injtests', []); all.unshift({ key:vinKey(), date:new Date().toISOString(), mode, idle: D ? R.railI : R.idle, rev: D ? R.railR : R.rev, diesel: D, mis:R.mis, cls, short: cls === 'ok' ? 'Good' : short });
     store('injtests', all.slice(0, 60)); renderInjHist();
   }catch(e){ $('#itInfo').textContent = e.message === 'Cancelled' ? 'Cancelled' : e.message; if (e.message !== 'Cancelled') toast(e.message, true); }
   finally{ state.itRun = false; state.busy = false; if (isDemo() && state.t) state.t.rpmHold = null; $('#itStart').disabled = false; $('#itStop').disabled = true; }
@@ -559,49 +612,3 @@ async function scanModules(full){
   }catch(e){ toast('Scan failed: ' + e.message, true); $('#modInfo').textContent = e.message; }
   finally{ await withBusy(udsEnd).catch(()=>{}); prog('#modProg', 0); $('#btnQuickScan').disabled = $('#btnFullScanMods').disabled = false; }
 }
-function dtcFrom(b0, b1){ return 'PCBU'[b0 >> 6] + ((b0 >> 4) & 3) + (b0 & 15).toString(16).toUpperCase() + hx(b1); }
-const FTB = {0x00:'',0x01:'general electrical failure',0x02:'general signal failure',0x04:'system internal failure',0x08:'bus signal / message failure',0x11:'circuit short to ground',0x12:'circuit short to battery',0x13:'circuit open',
-  0x14:'short to ground or open',0x15:'short to battery or open',0x16:'voltage below threshold',0x17:'voltage above threshold',0x1A:'resistance below threshold',0x1B:'resistance above threshold',0x1C:'voltage out of range',0x1E:'resistance out of range',
-  0x29:'signal invalid',0x2F:'signal erratic',0x31:'no signal',0x49:'internal electronic failure',0x4A:'incorrect component installed',0x4B:'over temperature',0x54:'missing calibration',0x55:'not configured',
-  0x62:'signal compare failure',0x64:'signal plausibility failure',0x68:'event information',0x71:'actuator stuck',0x87:'missing message',0x92:'performance or incorrect operation',0x96:'component internal failure',0x98:'component over temperature'};
-function dtcStatusTags(st){
-  const t = [];
-  if (st & 0x08) t.push('<span class="tag bad">Confirmed</span>');
-  if (st & 0x04) t.push('<span class="tag warn">Pending</span>');
-  if (st & 0x01) t.push('<span class="tag bad">Active now</span>');
-  if (st & 0x80) t.push('<span class="tag bad">Warning lamp</span>');
-  if (!(st & 0x01) && (st & 0x08)) t.push('<span class="tag">Stored / past</span>');
-  return t.join('');
-}
-async function modReadCodes(m){
-  await udsBegin();
-  let r = await udsReq(m, '19020D');
-  if (!r || (r[0] === 0x7F)) r = await udsReq(m, '190208');
-  if (!r) throw new Error('Module did not answer');
-  if (r[0] === 0x7F) throw new Error('Module refused: ' + nrcText(r[2]));
-  const codes = [];
-  for (let i=3;i+4<=r.length;i+=4) codes.push({ code: dtcFrom(r[i], r[i+1]), ftb: r[i+2], st: r[i+3] });
-  return codes;
-}
-async function modReadItems(m){
-  let r = await udsReq(m, '190A', 6000);
-  if (!r || r[0] === 0x7F) r = await udsReq(m, '1902FF', 6000);
-  if (!r) throw new Error('Module did not answer');
-  if (r[0] === 0x7F) throw new Error('Module refused: ' + nrcText(r[2]));
-  const items = [];
-  for (let i=3;i+4<=r.length;i+=4) items.push({ code: dtcFrom(r[i], r[i+1]), ftb: r[i+2], st: r[i+3] });
-  return items;
-}
-async function modReadIdent(m, full){
-  const DIDS = full ? [['F197','System name'],['F187','Part number'],['F189','Software version'],['F191','Hardware number'],['F18A','Supplier'],['F18C','Serial number'],['F190','VIN']] : [['F197','System name'],['F187','Part number'],['F189','Software version'],['F18A','Supplier']];
-  const out = [];
-  for (const [d, n] of DIDS){ const r = await udsReq(m, '22' + d, 3000).catch(()=>null); if (r && r[0] === 0x62) out.push([n, asciiOrHex(r.slice(3))]); }
-  return out;
-}
-function shortDesc(code){
-  if (DTC_DB[code]) return DTC_DB[code];
-  const sys = { P:'engine / powertrain', C:'chassis', B:'body', U:'network' }[code[0]];
-  return (describeDTC(code).generic ? 'Generic ' : 'Maker-specific ') + sys + ' item';
-}
-function itemState(st){ if (st & 0x01) return ['bad','Fault · active']; if (st & 0x08) return ['warn','Fault · stored']; if (st & 0x04) return ['warn','Pending']; if (st & 0x50) return ['','Not tested yet']; return ['ok','OK']; }
-function itemCounts(items){ const c = { ok:0, fault:0, pend:0, nt:0 }; for (const x of items){ const s = itemState(x.st)[1]; if (s === 'OK') c.ok++; else if (s.startsWith('Fault')) c.fault++; else if (s === 'Pending') c.pend++; else c.nt++; } return c; }

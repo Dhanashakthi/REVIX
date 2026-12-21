@@ -1,3 +1,28 @@
+async function readPid(pid){
+  const fast = (state.settings.fast || state.fastOK) && state.isCAN ? '1' : '';
+  const lines = await state.elm.send('01' + pid + fast, 3000);
+  if (lines.some(l => /UNABLE TO CONNECT|CAN ERROR|BUS ERROR/i.test(l))) throw new Error(lines.join(' '));
+  const msg = parseMessages(lines).find(m => m.startsWith('41' + pid));
+  if (!msg) return null;
+  const by = hexBytes(msg.slice(4));
+  const def = PIDS[pid]; if (!def) return null;
+  const v = def.f(by[0]||0, by[1]||0, by[2]||0, by[3]||0);
+  return isFinite(v) ? v : null;
+}
+async function readVoltage(){
+  const r = await state.elm.send('ATRV', 2000);
+  const m = (r[0]||'').match(/([\d.]+)\s*V?/i);
+  if (m){ state.values.volt = parseFloat(m[1]); $('#chipVolt').textContent = '· ' + state.values.volt.toFixed(1) + ' V'; updBatChip(); if (state.view === 'home') renderHome(); }
+}
+async function readStatus(){
+  const lines = await state.elm.send('0101', 3000);
+  const msgs = parseMessages(lines).filter(m => m.startsWith('4101'));
+  if (!msgs.length) return null;
+  let mil = false, count = 0, best = null;
+  for (const m of msgs){ const b = hexBytes(m.slice(4)); if (b[0] & 0x80) mil = true; count += b[0] & 0x7F; if (!best || (b[0] & 0x7F)) best = b; }
+  $('#chipMil').classList.toggle('show', mil);
+  return { mil, count, bytes: best };
+}
 async function withBusy(fn){
   state.busy = true;
   try{ return await fn(); } finally{ state.busy = false; }
@@ -92,7 +117,9 @@ function vinYear(vin){
    Polling loop
    ========================================================= */
 const DASH_FAST = ['0C','0D'];
-const DASH_SLOW = ['05','04','11','0F','10','06','07','0E','2F','0B','42','5C'];
+const DASH_SLOW_P = ['05','04','11','0F','10','06','07','0E','2F','0B','42','5C'];
+const DASH_SLOW_D = ['05','04','0B','59','23','22','10','0F','2C','5E','42','5C','2F'];
+
 async function pollLoop(){
   if (state.polling) return;
   state.polling = true; let cycle = 0;
@@ -101,7 +128,7 @@ async function pollLoop(){
     let list = [];
     if (state.view === 'dash'){
       list = DASH_FAST.filter(sup);
-      const slow = DASH_SLOW.filter(sup);
+      const slow = (isDiesel() ? DASH_SLOW_D : DASH_SLOW_P).filter(sup);
       for (let k=0;k<3 && slow.length;k++) list.push(slow[(cycle*3 + k) % slow.length]);
     } else if (state.view === 'live') list = [...state.liveSel].filter(sup);
     else if (state.view === 'graph') list = state.graphPids.filter(p => p && sup(p));
@@ -624,21 +651,23 @@ async function identifyVehicle(after){
   if (info){ state.lastInfo = info; $('#infoOut').innerHTML = infoHTML(info); }
   const vin = info && info.vin || '';
   procSet('vin', vin ? 'done' : 'skip', vin || 'This car does not report its VIN');
+  const fd = await withBusy(() => detectFuel(info)).catch(() => ({ fuel:'', src:'' }));
+  const withFuel = o => { if (fd.fuel && !(o.fuel && !o.fuelSrc)) { o.fuel = fd.fuel; o.fuelSrc = fd.src; } return o; };
   procSet('id', 'run');
   await sleep(350);
   const cur = state.vehicle;
   // Car chosen by hand: keep the choice, only add the VIN
   if (cur && !cur.auto && cur.brand && cur.brand !== 'Generic OBD-II'){
-    if (vin && !cur.vin) setVehicle(Object.assign({}, cur, { vin }));
-    procSet('id', 'done', 'Using the car you selected: ' + vehLabel(cur));
+    setVehicle(withFuel(Object.assign({}, cur, vin && !cur.vin ? { vin } : {})));
+    procSet('id', 'done', 'Using the car you selected: ' + vehLabel(state.vehicle));
     return procFound(state.vehicle, after);
   }
   const b = brandByVin(vin);
   const yr = vin && vin.length === 17 ? parseInt(vinYear(vin)) || '' : '';
   if (b){
     const same = cur && cur.vin === vin && cur.brand === b.name;
-    setVehicle(same ? cur : { brand:b.name, model:'', year:yr, vin, auto:true });
-    procSet('id', 'done', b.name + (yr ? ' · ' + yr : ''));
+    setVehicle(withFuel(same ? Object.assign({}, cur) : { brand:b.name, model:'', year:yr, vin, auto:true }));
+    procSet('id', 'done', b.name + (yr ? ' · ' + yr : '') + (state.vehicle.fuel ? ' · ' + FUEL_NAMES[state.vehicle.fuel] + ' engine' : ''));
     return procFound(state.vehicle, after);
   }
   procSet('id', 'skip', vin ? 'Brand not recognised from this VIN' : 'Pick the car yourself');
@@ -647,8 +676,8 @@ async function identifyVehicle(after){
   $('#procTitle').textContent = 'Connected'; $('#procSub').textContent = vin ? 'VIN ' + vin + ' – choose the brand to continue' : 'Choose the car to continue';
   $('#procIc').innerHTML = ic('check', 34);
   $('#procEnd').innerHTML = `<div class="proc-btns"><button class="btn primary" id="pfPick">Choose car</button><button class="btn" id="pfGen">Continue · engine only</button></div>`;
-  $('#pfPick').onclick = () => { procClose(); renderBrands(); state.stack = ['home']; go('brands'); };
-  $('#pfGen').onclick = () => { procClose(); setVehicle({ brand:'Generic OBD-II', model:'', year:'', vin, auto:false }); state.stack = ['home']; go('vehicle'); if (after) after(); };
+  $('#pfPick').onclick = () => { procClose(); state.pendingFuel = fd; renderBrands(); state.stack = ['home']; go('brands'); };
+  $('#pfGen').onclick = () => { procClose(); setVehicle(withFuel({ brand:'Generic OBD-II', model:'', year:'', vin, auto:false })); state.stack = ['home']; go('vehicle'); if (after) after(); };
 }
 function procFound(v, after){
   const o = $('#procOv'); o.className = 'proc show done';
@@ -670,10 +699,10 @@ const HUB = [
   { ic:'module', t:'System Check', s:'Engine, ABS, airbag, body – pick one system', go:'syslist' },
   { ic:'code', t:'Fault Codes', s:'Read engine codes – clear them on the same screen', go:'codes', badge:'codes' },
   { ic:'gauge', t:'Live Data', s:'Gauges, sensor list, graphs', sub:'live' },
-  { ic:'inj', t:'Injector', s:'Coding, working test, fuel trims', sub:'injector' },
+  { ic:'inj', t:'Injector', s:'Coding, working test, fuel trims', sd:'Coding, working test, rail pressure', sub:'injector' },
   { ic:'speed', t:'Performance Test', s:'0–100 km/h, overtaking, braking', sub:'perf' },
   { ic:'battery', t:'Battery & Charging', s:'Battery, cranking and alternator tests', sub:'battery' },
-  { ic:'leaf', t:'Emission / PUC', s:'Readiness, catalyst, O2 sensors', sub:'emission' },
+  { ic:'leaf', t:'Emission / PUC', s:'Readiness, catalyst, O2 sensors', sd:'Readiness, DPF, EGR, rail pressure', sub:'emission' },
   { ic:'wrench', t:'Service Functions', s:'Resets and relearns', sub:'service' },
   { ic:'info', t:'ECU Info', s:'VIN, calibration ID, ECU name', go:'info' },
   { ic:'report', t:'Report & Share', s:'Full scan report, print, WhatsApp', go:'report' },
@@ -690,8 +719,9 @@ const SUBS = {
   injector:{ ic:'inj', t:'Injector', s:'Code injectors and check that they work', items:[
     { ic:'inj', t:'Injector coding', s:'Enter and save the IMA / QR / C2I code of each injector', go:'injector' },
     { ic:'compare', t:'Read / write codes in ECU', s:'Read the stored codes or write new ones after replacing an injector', fn:() => { launch('injector'); setTimeout(() => { const d = $('#injDid'); if (d){ d.scrollIntoView({ behavior:'smooth', block:'center' }); d.focus(); } }, 250); } },
-    { ic:'wave', t:'Injector working test', s:'Misfire per cylinder + fuel trims at idle and 2,500 rpm', fn:() => openInjTest('full'), gold:1 },
-    { ic:'drop', t:'Fuel trim check', s:'Lean / rich check: clogged or leaking injectors, air leaks', fn:() => openInjTest('trim') },
+    { ic:'wave', t:'Injector working test', s:'Misfire per cylinder + fuel trims at idle and 2,500 rpm', sd:'Misfire per cylinder + rail pressure at idle and 2,500 rpm', fn:() => openInjTest('full'), gold:1 },
+    { ic:'drop', t:'Fuel trim check', s:'Lean / rich check: clogged or leaking injectors, air leaks', fn:() => openInjTest('trim'), fuel:'petrol' },
+    { ic:'drop', t:'Rail pressure check', s:'Common-rail pressure at idle and 2,500 rpm – weak pump, air in fuel, leaking injector', fn:() => openInjTest('trim'), fuel:'diesel' },
     { ic:'timer', t:'Before / after cleaning', s:'Compare test results before and after injector cleaning', fn:() => openInjTest('full', true) },
     { ic:'book', t:'Injector fault guide', s:'Causes and fixes for injector circuit codes', fn:() => openGuide('P0201') },
     { ic:'stop', t:'Injector cut-out test', s:'Switch off injectors one by one (active test)', lock:LOCK_BRAND } ],
@@ -711,39 +741,19 @@ const SUBS = {
   emission:{ ic:'leaf', t:'Emission / PUC', s:'Check the car is ready for the PUC test', items:[
     { ic:'check', t:'Readiness monitors', s:'Ready / not ready for PUC test', go:'ready', gold:1 },
     { ic:'wave', t:'Monitor tests', s:'Catalyst, O2 sensor, EVAP and misfire self-tests', go:'mode6' },
-    { ic:'chart', t:'O2 sensor graph', s:'Front and rear O2 sensors on one chart', fn:() => { state.graphPids = ['14','15', sup('0C') ? '0C' : '', '']; go('graph'); buildGraphSel && buildGraphSel(); } },
-    { ic:'book', t:'Catalyst guide', s:'Catalytic converter efficiency fix steps', fn:() => openGuide('P0420') } ] },
+    { ic:'chart', t:'O2 sensor graph', s:'Front and rear O2 sensors on one chart', fn:() => { state.graphPids = ['14','15', sup('0C') ? '0C' : '', '']; go('graph'); buildGraphSel && buildGraphSel(); }, fuel:'petrol' },
+    { ic:'book', t:'Catalyst guide', s:'Catalytic converter efficiency fix steps', fn:() => openGuide('P0420'), fuel:'petrol' },
+    { ic:'chart', t:'Rail pressure & boost graph', s:'Rail pressure, boost (MAP) and RPM on one chart', fn:() => { state.graphPids = [['59','23','22'].find(p => sup(p)) || '', sup('0B') ? '0B' : '', sup('0C') ? '0C' : '', sup('2C') ? '2C' : '']; go('graph'); buildGraphSel && buildGraphSel(); }, fuel:'diesel' },
+    { ic:'book', t:'DPF guide', s:'Diesel particulate filter: soot, regeneration, sensor', fn:() => openGuide('P2002'), fuel:'diesel' },
+    { ic:'book', t:'EGR guide', s:'Clogged or sticking EGR valve – very common on diesels', fn:() => openGuide('P0401'), fuel:'diesel' } ] },
   service:{ ic:'wrench', t:'Service Functions', s:'Resets and relearns after repair', items:[
-    { ic:'book', t:'Idle relearn guide', s:'Manual idle relearn steps after cleaning the throttle', fn:() => openGuide('P0505') },
+    { ic:'book', t:'Idle relearn guide', s:'Manual idle relearn steps after cleaning the throttle', fn:() => openGuide('P0505'), fuel:'petrol' },
+    { ic:'bolt', t:'Glow plug guide', s:'Hard cold start, white smoke – test glow plugs and relay', fn:() => openGuide('P0380'), fuel:'diesel' },
     { ic:'wrench', t:'Oil service reset', s:'Reset the service reminder', lock:LOCK_BRAND },
     { ic:'gauge', t:'Throttle body relearn', s:'Electronic throttle adaptation', lock:LOCK_BRAND },
     { ic:'grid', t:'Steering angle reset', s:'Calibrate the steering angle sensor', lock:LOCK_BRAND },
-    { ic:'leaf', t:'DPF regeneration', s:'Forced diesel filter clean', lock:LOCK_BRAND },
+    { ic:'leaf', t:'DPF regeneration', s:'Forced diesel filter clean', lock:LOCK_BRAND, fuel:'diesel' },
     { ic:'drop', t:'ABS bleeding', s:'Bleed the ABS pump after brake work', lock:LOCK_BRAND },
     { ic:'gauge', t:'TPMS relearn', s:'Register new tyre-pressure sensors', lock:LOCK_BRAND } ],
     note:'Locked functions write settings into the car\u2019s computers, so they need each carmaker\u2019s licensed procedure data (see the Bosch / carmaker licence plan). They unlock once that data is added.' }
 };
-function tileHTML(it, i, grp){
-  const badge = it.lock ? `<span class="badge pill">${ic('lock', 13)}</span>` : it.badge === 'codes' && state.lastCodes ? (n => `<span class="badge pill ${n ? 'bad' : 'ok'}">${n ? n + ' fault' + (n > 1 ? 's' : '') : 'OK'}</span>`)(state.lastCodes.stored.length + state.lastCodes.pending.length) : '';
-  return `<button class="hubt ${it.gold ? 'gold' : ''} ${it.lock ? 'locked' : ''}" data-${grp}="${i}">${badge}<span class="hi">${ic(it.ic, 26)}</span><b>${esc(it.t)}</b><small>${esc(it.lock || it.s)}</small></button>`;
-}
-function runItem(it){
-  if (it.lock) return toast(it.t + ': ' + it.lock, true);
-  if (it.sub) return openSub(it.sub);
-  if (it.fn) return it.fn();
-  launch(it.go);
-}
-function renderHub(){
-  const g = $('#hubGrid'); if (!g) return;
-  g.innerHTML = HUB.map((it, i) => tileHTML(it, i, 'hub')).join('');
-  $$('#hubGrid [data-hub]').forEach(b => b.onclick = () => runItem(HUB[+b.dataset.hub]));
-}
-function openSub(key){
-  const S = SUBS[key]; state.subKey = key;
-  $('#subHead').innerHTML = `<span class="hi">${ic(S.ic, 30)}</span><div><h2>${esc(S.t)}</h2><p>${esc(S.s)}</p></div>`;
-  $('#subGrid').innerHTML = S.items.map((it, i) => tileHTML(it, i, 'si')).join('');
-  $$('#subGrid [data-si]').forEach(b => b.onclick = () => runItem(S.items[+b.dataset.si]));
-  $('#subNote').innerHTML = S.note ? `<div class="subnote">${esc(S.note)}</div>` : '';
-  VIEW_NAMES.sub = S.t;
-  go('sub');
-}

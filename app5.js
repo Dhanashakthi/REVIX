@@ -1,3 +1,42 @@
+function waNumber(phone){ let d = String(phone || '').replace(/\D/g,''); if (d.length === 10) d = '91' + d; if (d.length === 11 && d[0] === '0') d = '91' + d.slice(1); return d; }
+function openWhatsApp(phone, text){ const n = waNumber(phone); window.open('https://wa.me/' + (n || '') + '?text=' + encodeURIComponent(text), '_blank'); }
+async function shareFile(html, name, text, phone){
+  try{
+    const file = new File([html], name, { type:'text/html' });
+    if (navigator.canShare && navigator.canShare({ files:[file] })){ await navigator.share({ files:[file], title:name, text }); return; }
+  }catch(e){ if (e && e.name === 'AbortError') return; }
+  openWhatsApp(phone, text);
+}
+function healthText(R){
+  const H = R.health, bad = H.sys.filter(s => s.status === 'bad'), warn = H.sys.filter(s => s.status === 'warn');
+  let t = `*${state.settings.garage || 'REVIX'} – Vehicle Health Report*\n${R.veh || ''}${R.reg ? ' · ' + R.reg : ''}\n${new Date(R.date).toLocaleString()}\n\n*Health score: ${H.score}/100 – ${H.grade}*\n`;
+  if (bad.length) t += '\n❌ Problems:\n' + bad.map(s => '• ' + s.name + ': ' + s.issues.filter(i => i.lvl === 'bad').map(i => i.t).slice(0,3).join('; ')).join('\n');
+  if (warn.length) t += '\n\n⚠️ To check:\n' + warn.map(s => '• ' + s.name).join('\n');
+  if (!bad.length && !warn.length) t += '\n✅ No problems found.';
+  if (state.settings.gphone) t += '\n\nCall us: ' + state.settings.gphone;
+  return t;
+}
+function scanText(s){
+  const c = s.codes;
+  let t = `*${state.settings.garage || 'REVIX'} – Scan Report*\n${s.veh || ''}${s.reg ? ' · ' + s.reg : ''}\n${new Date(s.date).toLocaleString()}\n\nCheck engine light: ${c.status ? (c.status.mil ? 'ON' : 'OFF') : '—'}\n`;
+  t += c.stored.length ? '\nFault codes:\n' + c.stored.map(x => '• ' + x + ' – ' + describeDTC(x).text).join('\n') : '\nNo stored fault codes.';
+  if (c.pending.length) t += '\n\nPending:\n' + c.pending.map(x => '• ' + x).join('\n');
+  if (state.settings.gphone) t += '\n\nCall us: ' + state.settings.gphone;
+  return t;
+}
+function shareHealth(){
+  const R = state.lastHealth; if (!R) return;
+  const v = garageFind(R.reg);
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Health report</title><style>body{font:14px/1.5 Arial,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#111}table{border-collapse:collapse;width:100%;margin:8px 0 16px}th,td{border:1px solid #bbb;padding:6px 8px;text-align:left}th{background:#f2f2f2}</style></head><body>${xpHTML(healthHTML(R, false))}</body></html>`;
+  shareFile(html, 'Health-report-' + (R.reg || 'car') + '.html', xpString(healthText(R), new Set()), v && v.phone);
+}
+function shareScan(){
+  const s = state.lastScan; if (!s) return;
+  const v = garageFind(s.reg);
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Scan report</title><style>body{font:14px/1.5 Arial,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#111}table{border-collapse:collapse;width:100%;margin:8px 0 16px}th,td{border:1px solid #bbb;padding:6px 8px;text-align:left}th{background:#f2f2f2}</style></head><body>${xpHTML(reportHTML(s))}</body></html>`;
+  shareFile(html, 'Scan-report-' + (s.reg || 'car') + '.html', xpString(scanText(s), new Set()), v && v.phone);
+}
+
 /* =========================================================
    Customers & vehicles database, service reminders
    ========================================================= */
@@ -105,7 +144,7 @@ function fillFromGarage(regSel, custSel, kmSel){
   const v = garageFind($(regSel).value); if (!v) return;
   if (custSel && !$(custSel).value) $(custSel).value = v.owner || '';
   if (kmSel && !$(kmSel).value && v.km) $(kmSel).value = v.km;
-  if (v.brand){ setVehicle({ brand:v.brand, model:v.model || '', year:v.year || '', vin:v.vin || (state.vehicle && state.vehicle.vin) || '', auto:false }); }
+  if (v.brand){ setVehicle({ brand:v.brand, model:v.model || '', year:v.year || '', vin:v.vin || (state.vehicle && state.vehicle.vin) || '', auto:false, ...keepFuel(v.fuel) }); }
   toast('Loaded ' + (v.owner || v.reg));
 }
 
@@ -243,6 +282,14 @@ const G = {
     steps:['Inspect all boost hoses and intercooler pipes for oil, cracks and loose clamps.','Check vacuum lines to the turbo actuator.','Check the actuator moves freely.','Compare boost pressure in Live Data with expected values under load.','Check turbo shaft play with the engine cold.'], safety:'The turbo gets extremely hot – work on a cold engine only.' },
   dpf:{ t:'Diesel particulate filter (DPF) problem', causes:['Too many short trips – the filter never cleans itself','DPF pressure sensor or its hoses faulty','Filter full of ash (high km)'],
     steps:['Check the DPF pressure sensor hoses for cracks or blockage.','A 20–30 minute drive at steady highway speed often lets the DPF clean itself.','If it stays blocked, a forced regeneration with a brand tool is needed (not available in REVIX yet).','A filter full of ash must be cleaned or replaced.'], safety:'Regeneration makes the exhaust very hot – park away from dry grass.' },
+  dmisfire:{ t:'Diesel misfire / rough running', causes:['Faulty or leaking injector (worn nozzle, high back-leak)','Air in the fuel or water in the diesel filter','Glow plug failed on that cylinder (rough cold start, white smoke)','Low compression (valves, rings, head gasket)','Low rail pressure – weak high-pressure pump or clogged filter','Wrong injector correction codes after injector replacement'],
+    steps:['Open REVIX → Monitor Tests to see which cylinder is worse.','Drain water from the diesel filter; replace the filter if due and bleed air from the system.','Do an injector back-leak test – the cylinder with much more return fuel has a bad injector.','Test the glow plug of that cylinder (resistance/continuity).','Check rail pressure in Live Data at idle – it should be steady.','If injectors were replaced, make sure the correct injector codes are written to the ECU (Injector → Injector coding).','Compression test if fuel and glow plugs are good.'], safety:'Never open high-pressure diesel lines with the engine running – pressure can exceed 1,500 bar and pierce skin.' },
+  doc:{ t:'Diesel oxidation catalyst (DOC) efficiency low', causes:['Oxidation catalyst ageing or blocked by soot/oil','Exhaust temperature sensor fault','Exhaust leak before the sensors','Injector dribbling or engine burning oil','Too many short trips – catalyst never gets hot'],
+    steps:['Check exhaust temperature sensor readings in Live Data.','Look for exhaust leaks before the catalyst.','Check injectors and oil consumption (blue/black smoke).','Drive at steady highway speed 20–30 minutes, then clear codes and re-check.','Replace the DOC only after the causes above are ruled out.'] },
+  dlean:{ t:'Diesel: fuel / air correction out of range', causes:['Boost or intake air leak (intercooler hoses)','Dirty or faulty MAF sensor','EGR valve stuck open','Clogged fuel filter or weak supply pump','Injector delivery low (worn injectors)'],
+    steps:['Check intercooler and boost hoses for oil leaks or splits.','Compare MAF reading with the specification at idle.','Inspect and clean the EGR valve.','Replace the fuel filter and drain water.','Do an injector back-leak / balance test.'] },
+  drich:{ t:'Diesel: over-fuelling / black smoke', causes:['Injector dribbling or stuck open','Turbo not giving boost (underboost)','Dirty air filter or restricted intake','EGR stuck open','Rail pressure sensor reading wrong'],
+    steps:['Check the air filter and intake for blockage.','Check boost pressure in Live Data under load.','Inspect EGR valve for being stuck open.','Do an injector back-leak test.','Check the rail pressure sensor and wiring.'] },
   glow:{ t:'Glow plug system fault', causes:['Failed glow plug(s)','Faulty glow plug relay or control module','Wiring fault'],
     steps:['Test each glow plug for continuity / resistance.','Check the glow plug relay or module and its fuse.','Inspect the wiring and connectors.','Replace failed plugs (often all together on high-km engines).'], safety:'Glow plugs can be fragile and seized – use the correct tool and torque.' },
   trans:{ t:'Transmission control system fault', causes:['A fault stored in the transmission module'],
@@ -251,6 +298,7 @@ const G = {
     steps:['Check battery voltage first (low voltage causes many U-codes).','Check the fuse for the module named in the code.','Run All Systems Scan – see if that module answers at all.','Inspect connectors and wiring to the module; look for water damage and aftermarket wiring.','Clear codes and see if they return.'], safety:'' }
 };
 const G_RULES = [
+  [/^P0(380|381|382|383|384|670|671|672|673|674|675|676|677|678|679|680|681|682|683|684)$/, 'glow'], [/^P0(544|545|546|547|548|549)$|^P20(32|33|80|84|85)$/, 'dpf'], [/^P0(471|472|473|474|475|476|477|478)$/, 'dpf'],
   [/^P0(171|174)$|^P2187$/, 'lean'], [/^P0(172|175)$|^P2188$/, 'rich'], [/^P030[0-9]$|^P0316$/, 'misfire'], [/^P04(20|21|30)$/, 'cat'],
   [/^P003[06]$|^P01(35|41|55|61)$/, 'o2heat'], [/^P01(3[0-9]|4[0-0]|5[0-9]|60)$|^P2(195|196|270|271|096|097)$/, 'o2sig'],
   [/^P010[0-4]$/, 'maf'], [/^P010[5-8]$/, 'map'], [/^P011[0-3]$/, 'iat'], [/^P011[5-8]$|^P0217$/, 'ect'], [/^P012[58]$/, 'thermo'],
@@ -260,9 +308,14 @@ const G_RULES = [
   [/^P0(234|235|236|237|238|243|299)$|^P2263$/, 'turbo'], [/^P2(002|463|452|453)$|^P242F$/, 'dpf'], [/^P0(380|381|670)$/, 'glow'],
   [/^P07[0-9][0-9]$|^P08[0-9][0-9]$/, 'trans'], [/^U0[0-3][0-9A-F]{2}$/, 'comm']
 ];
+const DIESEL_SWAP = { misfire:'dmisfire', ign:'dmisfire', coil:'dmisfire', cat:'doc', lean:'dlean', rich:'drich', knock:null, evap:null };
 function guideFor(code){
   if (!code) return null; code = String(code).toUpperCase().slice(0,5);
-  for (const [re, k] of G_RULES) if (re.test(code)) return { key:k, ...G[k] };
+  for (const [re, k0] of G_RULES) if (re.test(code)){
+    let k = k0;
+    if (isDiesel() && k0 in DIESEL_SWAP){ k = DIESEL_SWAP[k0]; if (!k) break; }
+    return { key:k, ...G[k] };
+  }
   return null;
 }
 /* ---------- Assist for every fault code ---------- */
@@ -294,6 +347,14 @@ const CAT = {
   net:{ t:'Network / communication fault', causes:['Weak battery or low voltage','Blown fuse to a module','Loose connector or damaged CAN wiring','Water in a connector','Aftermarket accessory wiring'],
     steps:['Check battery voltage first.','Check the fuse for the module named in the code.','Use System Selection to see which modules answer.','Inspect CAN wiring and connectors of that module.','Clear codes and see if they return.'] }
 };
+const CAT_DIESEL = {
+  air:{ t:'Diesel fuel & air system fault', causes:['Faulty sensor: MAF, boost (MAP), rail pressure, temperature or exhaust pressure','Boost / intercooler hose leaking or split','EGR valve sticking','Water or air in the fuel, or clogged fuel filter','Loose, corroded or oily connector'],
+    steps:['Read the freeze frame to see when it happened (rpm, load, temperature).','Fix related codes first.','Check intercooler and boost hoses for oil leaks or splits.','Compare the named sensor in Live Data with a good value.','Drain water from the fuel filter and bleed air.','Clear codes and road test under load.'] },
+  ign:{ t:'Diesel combustion / misfire fault', causes:['Injector worn or leaking','Glow plug of that cylinder failed','Air or water in the fuel','Low compression','Low rail pressure'],
+    steps:['Check Monitor tests for misfire counts per cylinder.','Do an injector back-leak test.','Test the glow plugs.','Drain water from the fuel filter and bleed the system.','Check rail pressure at idle in Live Data.','Compression test if all of the above are good.'], safety:'Never open high-pressure diesel lines with the engine running.' },
+  emis:{ t:'Diesel emission system fault (EGR, DPF, DOC, NOx)', causes:['EGR valve clogged with soot or stuck','DPF full of soot – too many short trips','DPF pressure or exhaust temperature sensor fault','Oxidation catalyst ageing','NOx sensor or AdBlue (DEF) system fault on BS6 diesels'],
+    steps:['Identify the part from the code description (EGR, DPF, temperature, NOx).','Clean or replace the EGR valve if the code is EGR-related.','Check DPF pressure sensor hoses for cracks.','Drive 20–30 minutes at steady highway speed to help the DPF clean itself.','On BS6 diesels, check AdBlue level and quality.','Clear codes and re-check.'] }
+};
 const FTB_HINT = {0x11:'Short to ground – look for a wire rubbing on metal or a pinched harness.',0x12:'Short to battery voltage – look for a wire touching a 12 V supply.',0x13:'Open circuit – check continuity of the wiring and the connector pins.',0x14:'Short to ground or open – check the wiring end to end.',0x15:'Short to battery or open – check the wiring end to end.',0x16:'Voltage too low – check supply voltage and ground.',0x17:'Voltage too high – check for a short to supply and the sensor itself.',0x1C:'Voltage out of range – check supply, ground and the sensor.',0x29:'Signal invalid – compare the sensor reading with live data and the specification.',0x2F:'Signal erratic – look for loose connector pins or intermittent wiring.',0x31:'No signal – check the sensor connector, wiring and sensor.',0x54:'Missing calibration – the module needs calibration with the brand tool.',0x55:'Not configured – the module needs coding/configuration with the brand tool.',0x62:'Signal compare failure – two signals disagree; check both sensors.',0x64:'Plausibility failure – reading does not make sense; check the sensor and wiring.',0x71:'Actuator stuck – check the moving part for dirt or damage.',0x87:'Missing message – another module is not sending data; check the network and the other module.',0x08:'Bus signal / message failure – check network wiring and other modules.',0x92:'Performance – the part works but not correctly; test it under real conditions.',0x96:'Component internal failure – after checking power and ground, the part likely needs replacing.',0x04:'Internal failure – check power and ground; the module may need replacing.',0x49:'Internal electronic failure – check power and ground first.',0x4B:'Over temperature – check cooling and load on that component.',0x98:'Over temperature – check cooling and load on that component.'};
 function catKey(code){
   const c = code[0], d = code[1], s3 = code[2];
@@ -308,7 +369,9 @@ function assistFor(full){
   const [code, ftbHex] = String(full).toUpperCase().trim().split('-');
   const ftb = ftbHex ? parseInt(ftbHex, 16) : null;
   const g = guideFor(code);
-  const base = g ? { ...g, specific:true } : { ...CAT[catKey(code)], specific:false };
+  const ck = catKey(code);
+  const base = g ? { ...g, specific:true } : { ...((isDiesel() && CAT_DIESEL[ck]) || CAT[ck]), specific:false };
+  base.fuelNote = isDiesel() ? 'Advice for a diesel engine' : fuelOf() === 'petrol' ? 'Advice for a petrol engine' : '';
   base.maker = !describeDTC(code).generic;
   return { code, ftb, ...base, hint: ftb != null ? FTB_HINT[ftb] : null };
 }
@@ -318,95 +381,3 @@ function searchLinks(code){
   const qy = encodeURIComponent(`${code} ${v}fix`);
   return `<div class="row" style="margin:14px 0 0"><a class="btn small" href="https://www.google.com/search?q=${q}" target="_blank" rel="noopener">${ic('scan', 16)} Search Google</a><a class="btn small" href="https://www.youtube.com/results?search_query=${qy}" target="_blank" rel="noopener">${ic('rec', 16)} Repair videos</a></div>`;
 }
-function guideHTML(full){
-  const A = assistFor(full); const code = A.code;
-  const cyl = code.match(/^P030([1-8])$/);
-  const extra = cyl ? `<div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>Cylinder ${cyl[1]} only – quick swap test</b><ol><li>Swap the ignition coil of cylinder ${cyl[1]} with a neighbouring cylinder. Clear codes and drive.</li><li>If the misfire moves → replace the coil.</li><li>If it stays → swap the spark plug the same way, then check the injector of cylinder ${cyl[1]}.</li><li>If coil, plug and injector are good → compression test of cylinder ${cyl[1]}.</li></ol></div>` : '';
-  return `<div class="card" style="margin-top:14px"><div class="row" style="margin:0 0 6px"><span style="font-family:ui-monospace,monospace;font-weight:800;font-size:24px">${esc(code)}${A.ftb != null ? '<span class="muted" style="font-size:16px">-' + hx(A.ftb) + '</span>' : ''}</span><span class="muted">${esc(describeDTC(code).text)}${A.ftb != null && FTB[A.ftb] ? ' · ' + esc(FTB[A.ftb]) : ''}</span></div>
-    <h3 style="margin:6px 0 4px">${esc(cyl ? 'Misfire in cylinder ' + cyl[1] : A.t)}</h3>
-    <div class="muted" style="font-size:13px;margin-bottom:12px">${A.specific ? 'Specific guide for this code' : A.maker ? 'This is a manufacturer-specific code. Below is the general approach for this system – use Search Google for the exact meaning on this car.' : 'General guide for this type of code – use the search buttons for model-specific help'}</div>${extra}
-    ${A.hint ? `<div class="card" style="margin-bottom:12px;border-color:var(--accent)"><b>What the fault type means:</b> ${esc(A.hint)}</div>` : ''}
-    <b>Possible causes</b><ul>${A.causes.map(c => `<li>${esc(c)}</li>`).join('')}</ul>
-    <b>How to solve it</b><ol>${A.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
-    ${A.safety ? `<div class="safety"><b>Safety:</b> ${esc(A.safety)}</div>` : ''}
-    ${searchLinks(code)}
-    <p class="muted" style="margin-top:12px;font-size:13px">Values and procedures differ by engine – confirm with the service manual for this car.</p></div>`;
-}
-function openGuide(code){ code = String(code || '').toUpperCase().trim(); if (!/^[PCBU][0-3][0-9A-F]{3}(-[0-9A-F]{2})?$/.test(code)){ toast('Enter a code like P0302 or C1035', true); return; } $('#guideCode').value = code; $('#guideOut').innerHTML = guideHTML(code) + guideListHTML(); go('guide'); $('main').scrollTop = 0; }
-function guideListHTML(){
-  const examples = [['P0171','Lean'],['P0172','Rich'],['P0300','Misfire'],['P0302','Cylinder 2 misfire'],['P0420','Catalyst'],['P0135','O2 heater'],['P0101','MAF'],['P0128','Thermostat'],['P0335','Crank sensor'],['P0340','Cam sensor'],['P0401','EGR'],['P0455','EVAP leak'],['P0505','Idle'],['P0562','Low voltage'],['P0087','Fuel pressure'],['P0299','Turbo'],['P2002','DPF'],['P0380','Glow plugs'],['U0100','Lost comm']];
-  return `<h3 style="margin-top:18px">Common codes</h3><div class="row">${examples.map(([c, n]) => `<button class="btn small" data-guide="${c}">${c} · ${n}</button>`).join('')}</div>`;
-}
-document.addEventListener('click', e => { const b = e.target.closest('[data-guide]'); if (b){ e.preventDefault(); e.stopPropagation(); openGuide(b.dataset.guide); } }, true);
-const guideBtn = c => `<button class="btn small" data-guide="${c}" style="margin-top:6px">Assist · causes & fix</button>`;
-
-/* =========================================================
-   REVIX navigation, brand catalog, vehicle selection
-   ========================================================= */
-const VIEW_NAMES = { home:'Home', diag:'Diagnose', vehicle:'Vehicle', syslist:'System selection', sysmenu:'Functions', reports:'Reports', more:'More', brands:'Brands', models:'Model', dash:'Dashboard', live:'Live Data', graph:'Graphs',
-  codes:'Fault Codes', garage:'Customers', gvehicle:'Vehicle', recs:'Recordings', guide:'Fix Guides', health:'Health Check', modules:'All Systems', module:'Module', mode6:'Monitor Tests', injector:'Injector Codes', ready:'Readiness', freeze:'Freeze Frame', info:'ECU Info', report:'Report', history:'History', term:'Terminal', settings:'Settings' };
-state.stack = ['home'];
-function go(v){ if (state.stack[state.stack.length-1] !== v) state.stack.push(v); showView(v); }
-function goBack(){ if (state.stack.length > 1) state.stack.pop(); showView(state.stack[state.stack.length-1]); }
-function goHome(){ state.stack = ['home']; showView('home'); }
-function goTab(t){ state.stack = [t]; launch(t, true); }
-function renderCrumbs(){}
-
-const R = { IN:'India', JP:'Japan', KR:'Korea', EU:'Europe', US:'USA', CN:'China' };
-// [name, region, soldInIndia, WMI prefixes (best effort), models]
-const BRANDS = [
- ['Maruti Suzuki','IN',1,['MA3'],'Alto 800,Alto K10,S-Presso,Celerio,Wagon R,Swift,Dzire,Baleno,Ignis,Fronx,Brezza,Vitara Brezza,Ertiga,XL6,Ciaz,S-Cross,Grand Vitara,Jimny,Invicto,Eeco,Ritz,A-Star,Estilo,Zen,Esteem,SX4,Gypsy,Omni,800'],
- ['Hyundai','KR',1,['MAL','KMH','KM8'],'Santro,Eon,i10,Grand i10,Grand i10 Nios,i20,i20 N Line,Aura,Xcent,Accent,Getz,Verna,Venue,Exter,Creta,Alcazar,Tucson,Elantra,Kona Electric,Ioniq 5'],
- ['Tata','IN',1,['MAT'],'Nano,Indica,Indigo,Bolt,Zest,Tiago,Tiago EV,Tigor,Altroz,Punch,Nexon,Nexon EV,Curvv,Harrier,Safari,Hexa,Sumo,Aria'],
- ['Mahindra','IN',1,['MA1'],'Thar,Thar Roxx,Scorpio,Scorpio Classic,Scorpio-N,Bolero,Bolero Neo,XUV300,XUV 3XO,XUV400,XUV500,XUV700,Marazzo,KUV100,TUV300,Quanto,Xylo,Verito,BE 6,XEV 9e'],
- ['Kia','KR',1,['KNA','KNB','KND'],'Sonet,Seltos,Syros,Carens,Carnival,EV6'],
- ['Toyota','JP',1,['MBJ','JTD','JTE','JTM','JTN','NMT'],'Glanza,Urban Cruiser,Urban Cruiser Hyryder,Rumion,Etios,Etios Liva,Yaris,Corolla Altis,Camry,Innova,Innova Crysta,Innova Hycross,Fortuner,Hilux,Land Cruiser,Vellfire,Qualis'],
- ['Honda','JP',1,['MAK','JHM','1HG','SHH'],'Brio,Jazz,Amaze,City,City Hybrid,Elevate,WR-V,Mobilio,BR-V,Civic,Accord,CR-V'],
- ['MG','CN',1,['LSJ'],'Hector,Hector Plus,Astor,Gloster,ZS EV,Comet EV,Windsor EV'],
- ['Renault','EU',1,['VF1','MEE'],'Kwid,Triber,Kiger,Duster,Lodgy,Captur,Pulse,Scala,Fluence,Koleos'],
- ['Nissan','JP',1,['JN1','JN8'],'Magnite,Kicks,Sunny,Micra,Terrano,X-Trail,Teana'],
- ['Skoda','EU',1,['TMB'],'Kylaq,Kushaq,Slavia,Rapid,Fabia,Octavia,Laura,Superb,Kodiaq,Yeti'],
- ['Volkswagen','EU',1,['WVW','WVG'],'Polo,Ameo,Vento,Virtus,Taigun,Jetta,Passat,Tiguan,T-Roc'],
- ['Ford','US',1,['MAJ','1FA','1FM','WF0'],'Figo,Figo Aspire,Freestyle,Fiesta,Ikon,EcoSport,Endeavour'],
- ['Jeep','US',1,['1C4','1J4'],'Compass,Meridian,Wrangler,Grand Cherokee'],
- ['Citroen','EU',1,['VF7'],'C3,eC3,C3 Aircross,Basalt,C5 Aircross'],
- ['BYD','CN',1,['LGX'],'Atto 3,Seal,Sealion 7,e6,eMAX 7'],
- ['Chevrolet','US',1,['1G1','KL1'],'Spark,Beat,Sail,Aveo,Optra,Cruze,Enjoy,Tavera,Captiva'],
- ['Fiat','EU',1,['ZFA'],'Palio,Punto,Linea,Avventura'],
- ['Datsun','JP',1,[],'redi-GO,GO,GO+'],
- ['Force','IN',1,[],'Gurkha,Trax,Traveller'],
- ['Isuzu','JP',1,[],'D-Max V-Cross,MU-X,MU-7'],
- ['Mitsubishi','JP',1,['JA3','JA4','JMB'],'Lancer,Cedia,Pajero Sport,Outlander'],
- ['Mercedes-Benz','EU',1,['WDD','WDB','WDC','W1K','W1N'],'A-Class,C-Class,E-Class,S-Class,GLA,GLB,GLC,GLE,GLS,EQS'],
- ['BMW','EU',1,['WBA','WBS','WBX'],'2 Series,3 Series,5 Series,7 Series,X1,X3,X5,X7,i4,iX'],
- ['Audi','EU',1,['WAU','WA1'],'A3,A4,A6,A8,Q3,Q5,Q7,Q8,e-tron'],
- ['Volvo','EU',1,['YV1','YV4'],'S60,S90,XC40,XC60,XC90'],
- ['Land Rover','EU',1,['SAL'],'Defender,Discovery,Discovery Sport,Range Rover,Range Rover Sport,Range Rover Velar,Range Rover Evoque'],
- ['Jaguar','EU',1,['SAJ'],'XE,XF,XJ,F-Pace,F-Type'],
- ['Porsche','EU',1,['WP0','WP1'],'911,Boxster,Cayman,Macan,Cayenne,Panamera,Taycan'],
- ['Lexus','JP',1,['JTH','JTJ'],'ES,NX,RX,LX,LM'],
- ['Mini','EU',1,['WMW'],'Cooper,Countryman,Clubman'],
- ['Suzuki','JP',0,['JS2','JS3','TSM'],'Swift,Vitara,Jimny,SX4,Grand Vitara'],
- ['Subaru','JP',0,['JF1','JF2'],'Impreza,Forester,Outback,XV,Legacy'],
- ['Mazda','JP',0,['JM1','JMZ'],'Mazda2,Mazda3,Mazda6,CX-3,CX-5,MX-5'],
- ['SsangYong','KR',0,['KPT'],'Rexton,Tivoli,Korando'],
- ['Peugeot','EU',0,['VF3'],'208,308,2008,3008,5008'],
- ['Opel','EU',0,['W0L'],'Corsa,Astra,Mokka,Insignia'],
- ['Dacia','EU',0,['UU1'],'Sandero,Logan,Duster'],
- ['Seat','EU',0,['VSS'],'Ibiza,Leon,Ateca'],
- ['Alfa Romeo','EU',0,['ZAR'],'Giulia,Stelvio,Tonale'],
- ['Lamborghini','EU',1,['ZHW'],'Huracan,Urus,Revuelto'],
- ['Ferrari','EU',1,['ZFF'],'Roma,296,SF90,Purosangue'],
- ['Maserati','EU',1,['ZAM'],'Ghibli,Levante,Grecale'],
- ['Bentley','EU',1,['SCB'],'Continental GT,Bentayga,Flying Spur'],
- ['Rolls-Royce','EU',1,['SCA'],'Ghost,Phantom,Cullinan'],
- ['Tesla','US',0,['5YJ','7SA','LRW'],'Model 3,Model Y,Model S,Model X'],
- ['Chrysler','US',0,['1C3','2C3'],'300,Pacifica'],
- ['Dodge','US',0,['1B3','2B3','1C6'],'Charger,Challenger,Durango,RAM'],
- ['Cadillac','US',0,['1G6'],'Escalade,CT5,XT5'],
- ['GMC','US',0,['1GT','1GK'],'Sierra,Yukon,Acadia'],
- ['Lincoln','US',0,['1LN','5LM'],'Navigator,Aviator,Corsair'],
- ['Geely','CN',0,[],'Coolray,Emgrand,Tugella'],
- ['Chery','CN',0,['LVV'],'Tiggo 4,Tiggo 7,Tiggo 8'],
- ['Haval','CN',0,['LGW'],'H6,Jolion']
-].map(([name, region, india, wmi, models]) => ({ name, region, india:!!india, wmi, models: models.split(',') }));

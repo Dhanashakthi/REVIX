@@ -49,6 +49,7 @@ const PIDS = {
   '1F':{n:'Run time since start',u:'s',min:0,max:65535,f:(a,b)=>a*256+b},
   '21':{n:'Distance with MIL on',u:'km',min:0,max:65535,f:(a,b)=>a*256+b},
   '22':{n:'Fuel rail pressure (rel.)',u:'kPa',min:0,max:5178,f:(a,b)=>(a*256+b)*0.079},
+  '59':{n:'Fuel rail absolute pressure',u:'kPa',min:0,max:655350,f:(a,b)=>(a*256+b)*10},
   '23':{n:'Fuel rail pressure (diesel/GDI)',u:'kPa',min:0,max:655350,f:(a,b)=>(a*256+b)*10},
   '2C':{n:'Commanded EGR',u:'%',min:0,max:100,f:(a)=>a*100/255},
   '2D':{n:'EGR error',u:'%',min:-100,max:100,f:(a)=>(a-128)*100/128},
@@ -122,6 +123,7 @@ P0571:'Brake switch A circuit',P0600:'Serial communication link (ECU internal)',
 P0615:'Starter relay circuit',P0620:'Generator (alternator) control circuit',P0627:'Fuel pump A control circuit open',P0641:'Sensor reference voltage A circuit',P0645:'A/C clutch relay control circuit',P0651:'Sensor reference voltage B circuit',
 P0670:'Glow plug control module circuit',P0700:'Transmission control system - check TCM codes',P0705:'Transmission range sensor circuit',P0710:'Transmission fluid temp sensor circuit',P0715:'Transmission input/turbine speed sensor',P0720:'Transmission output speed sensor',
 P0730:'Incorrect gear ratio',P0740:'Torque converter clutch circuit',P0741:'Torque converter clutch stuck off',P0750:'Shift solenoid A',P0755:'Shift solenoid B',P0760:'Shift solenoid C',P0841:'Transmission fluid pressure sensor/switch A',P0850:'Park/neutral switch input circuit',
+P0382:'Glow plug / heater circuit B malfunction',P0383:'Glow plug control module control circuit low',P0384:'Glow plug control module control circuit high',P0471:'Exhaust pressure sensor A range/performance',P0472:'Exhaust pressure sensor A circuit low',P0473:'Exhaust pressure sensor A circuit high',P0478:'Exhaust pressure control valve high input',P0544:'Exhaust gas temperature sensor circuit (bank 1 sensor 1)',P0545:'Exhaust gas temperature sensor circuit low (bank 1 sensor 1)',P0546:'Exhaust gas temperature sensor circuit high (bank 1 sensor 1)',P0671:'Cylinder 1 glow plug circuit',P0672:'Cylinder 2 glow plug circuit',P0673:'Cylinder 3 glow plug circuit',P0674:'Cylinder 4 glow plug circuit',P0683:'Glow plug control module to ECU communication circuit',P0684:'Glow plug control module to ECU communication range/performance',P2032:'Exhaust gas temperature sensor circuit low (bank 1 sensor 2)',P2033:'Exhaust gas temperature sensor circuit high (bank 1 sensor 2)',P2080:'Exhaust gas temperature sensor range/performance (bank 1 sensor 1)',P2084:'Exhaust gas temperature sensor range/performance (bank 1 sensor 2)',P2264:'Water in fuel sensor circuit',P2459:'Diesel particulate filter regeneration frequency too high',P20EE:'SCR NOx catalyst efficiency below threshold (bank 1)',P2BAD:'NOx exceedence – root cause unknown',P2201:'NOx sensor circuit range/performance (bank 1)',P2202:'NOx sensor circuit low (bank 1)',P203F:'Reductant (AdBlue/DEF) level too low',P20B9:'Reductant heater A control circuit / open',
 P2002:'Diesel particulate filter efficiency below threshold (bank 1)',P2004:'Intake manifold runner control stuck open',P2096:'Post-catalyst fuel trim too lean (bank 1)',P2097:'Post-catalyst fuel trim too rich (bank 1)',
 P2101:'Throttle actuator control motor circuit range/performance',P2106:'Throttle actuator forced limited power (limp mode)',P2111:'Throttle actuator stuck open',P2112:'Throttle actuator stuck closed',
 P2119:'Throttle body range/performance',P2122:'Pedal position sensor D signal low',P2123:'Pedal position sensor D signal high',P2127:'Pedal position sensor E signal low',P2128:'Pedal position sensor E signal high',P2135:'Throttle position sensors A/B disagree',P2138:'Pedal position sensors D/E disagree',
@@ -218,7 +220,7 @@ class SerialTransport{
 
 /* USB cable over WebUSB – works in Chrome on Android, where the Web Serial port list is empty.
    Built-in drivers for the chips used in ELM327 USB cables: CH340/CH341, FTDI FT232, Silicon Labs CP210x, Prolific PL2303, and standard CDC-ACM. */
-const REVIX_VERSION = 'v17';
+const REVIX_VERSION = 'v18';
 const USB_FILTERS = [{ vendorId:0x1a86 }, { vendorId:0x0403 }, { vendorId:0x10c4 }, { vendorId:0x067b }, { vendorId:0x4348 }, { vendorId:0x0483 }, { classCode:0x02 }, { classCode:0xFF }];
 class UsbTransport{
   static supported(){ return !!navigator.usb; }
@@ -740,29 +742,4 @@ async function speedTest(){
     try{ const r = await readPidsBatch(both); state.multiOK = r['0C'] != null && r['0D'] != null; }catch(e){}
   }
   try{ const l = await state.elm.send('010C1', 2000); state.fastOK = parseMessages(l).some(m => m.startsWith('410C')); }catch(e){ state.fastOK = false; }
-}
-async function readPid(pid){
-  const fast = (state.settings.fast || state.fastOK) && state.isCAN ? '1' : '';
-  const lines = await state.elm.send('01' + pid + fast, 3000);
-  if (lines.some(l => /UNABLE TO CONNECT|CAN ERROR|BUS ERROR/i.test(l))) throw new Error(lines.join(' '));
-  const msg = parseMessages(lines).find(m => m.startsWith('41' + pid));
-  if (!msg) return null;
-  const by = hexBytes(msg.slice(4));
-  const def = PIDS[pid]; if (!def) return null;
-  const v = def.f(by[0]||0, by[1]||0, by[2]||0, by[3]||0);
-  return isFinite(v) ? v : null;
-}
-async function readVoltage(){
-  const r = await state.elm.send('ATRV', 2000);
-  const m = (r[0]||'').match(/([\d.]+)\s*V?/i);
-  if (m){ state.values.volt = parseFloat(m[1]); $('#chipVolt').textContent = '· ' + state.values.volt.toFixed(1) + ' V'; updBatChip(); if (state.view === 'home') renderHome(); }
-}
-async function readStatus(){
-  const lines = await state.elm.send('0101', 3000);
-  const msgs = parseMessages(lines).filter(m => m.startsWith('4101'));
-  if (!msgs.length) return null;
-  let mil = false, count = 0, best = null;
-  for (const m of msgs){ const b = hexBytes(m.slice(4)); if (b[0] & 0x80) mil = true; count += b[0] & 0x7F; if (!best || (b[0] & 0x7F)) best = b; }
-  $('#chipMil').classList.toggle('show', mil);
-  return { mil, count, bytes: best };
 }

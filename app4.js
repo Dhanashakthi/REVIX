@@ -1,3 +1,49 @@
+function dtcFrom(b0, b1){ return 'PCBU'[b0 >> 6] + ((b0 >> 4) & 3) + (b0 & 15).toString(16).toUpperCase() + hx(b1); }
+const FTB = {0x00:'',0x01:'general electrical failure',0x02:'general signal failure',0x04:'system internal failure',0x08:'bus signal / message failure',0x11:'circuit short to ground',0x12:'circuit short to battery',0x13:'circuit open',
+  0x14:'short to ground or open',0x15:'short to battery or open',0x16:'voltage below threshold',0x17:'voltage above threshold',0x1A:'resistance below threshold',0x1B:'resistance above threshold',0x1C:'voltage out of range',0x1E:'resistance out of range',
+  0x29:'signal invalid',0x2F:'signal erratic',0x31:'no signal',0x49:'internal electronic failure',0x4A:'incorrect component installed',0x4B:'over temperature',0x54:'missing calibration',0x55:'not configured',
+  0x62:'signal compare failure',0x64:'signal plausibility failure',0x68:'event information',0x71:'actuator stuck',0x87:'missing message',0x92:'performance or incorrect operation',0x96:'component internal failure',0x98:'component over temperature'};
+function dtcStatusTags(st){
+  const t = [];
+  if (st & 0x08) t.push('<span class="tag bad">Confirmed</span>');
+  if (st & 0x04) t.push('<span class="tag warn">Pending</span>');
+  if (st & 0x01) t.push('<span class="tag bad">Active now</span>');
+  if (st & 0x80) t.push('<span class="tag bad">Warning lamp</span>');
+  if (!(st & 0x01) && (st & 0x08)) t.push('<span class="tag">Stored / past</span>');
+  return t.join('');
+}
+async function modReadCodes(m){
+  await udsBegin();
+  let r = await udsReq(m, '19020D');
+  if (!r || (r[0] === 0x7F)) r = await udsReq(m, '190208');
+  if (!r) throw new Error('Module did not answer');
+  if (r[0] === 0x7F) throw new Error('Module refused: ' + nrcText(r[2]));
+  const codes = [];
+  for (let i=3;i+4<=r.length;i+=4) codes.push({ code: dtcFrom(r[i], r[i+1]), ftb: r[i+2], st: r[i+3] });
+  return codes;
+}
+async function modReadItems(m){
+  let r = await udsReq(m, '190A', 6000);
+  if (!r || r[0] === 0x7F) r = await udsReq(m, '1902FF', 6000);
+  if (!r) throw new Error('Module did not answer');
+  if (r[0] === 0x7F) throw new Error('Module refused: ' + nrcText(r[2]));
+  const items = [];
+  for (let i=3;i+4<=r.length;i+=4) items.push({ code: dtcFrom(r[i], r[i+1]), ftb: r[i+2], st: r[i+3] });
+  return items;
+}
+async function modReadIdent(m, full){
+  const DIDS = full ? [['F197','System name'],['F187','Part number'],['F189','Software version'],['F191','Hardware number'],['F18A','Supplier'],['F18C','Serial number'],['F190','VIN']] : [['F197','System name'],['F187','Part number'],['F189','Software version'],['F18A','Supplier']];
+  const out = [];
+  for (const [d, n] of DIDS){ const r = await udsReq(m, '22' + d, 3000).catch(()=>null); if (r && r[0] === 0x62) out.push([n, asciiOrHex(r.slice(3))]); }
+  return out;
+}
+function shortDesc(code){
+  if (DTC_DB[code]) return DTC_DB[code];
+  const sys = { P:'engine / powertrain', C:'chassis', B:'body', U:'network' }[code[0]];
+  return (describeDTC(code).generic ? 'Generic ' : 'Maker-specific ') + sys + ' item';
+}
+function itemState(st){ if (st & 0x01) return ['bad','Fault · active']; if (st & 0x08) return ['warn','Fault · stored']; if (st & 0x04) return ['warn','Pending']; if (st & 0x50) return ['','Not tested yet']; return ['ok','OK']; }
+function itemCounts(items){ const c = { ok:0, fault:0, pend:0, nt:0 }; for (const x of items){ const s = itemState(x.st)[1]; if (s === 'OK') c.ok++; else if (s.startsWith('Fault')) c.fault++; else if (s === 'Pending') c.pend++; else c.nt++; } return c; }
 function itemsSummaryText(items){ const c = itemCounts(items); return `${items.length} items checked · ${c.ok} OK` + (c.fault ? ` · ${c.fault} fault` + (c.fault > 1 ? 's' : '') : '') + (c.pend ? ` · ${c.pend} pending` : '') + (c.nt ? ` · ${c.nt} not tested yet` : ''); }
 function itemsHTML(items, ident){
   const c = itemCounts(items);
@@ -143,7 +189,7 @@ function renderMode6(tests){
     html += '<h3>Misfire counts per cylinder</h3><div class="card" style="padding:0;margin-bottom:16px"><table><thead><tr><th>Cylinder</th><th>Last drive cycle</th><th>Average (last 10 cycles)</th><th></th></tr></thead><tbody>' +
       cyls.map(c => { const v = Math.max(mis[c].avg||0, mis[c].last||0); const bad = v > 0 && v === worst && worst >= 5;
         return `<tr><td><b>Cylinder ${c}</b></td><td class="num">${mis[c].last ?? '—'}</td><td class="num">${mis[c].avg ?? '—'}</td><td>${bad ? '<span class="tag bad">Check this cylinder</span>' : v > 0 ? '<span class="tag warn">Some misfires</span>' : '<span class="tag ok">Clean</span>'}</td></tr>`; }).join('') +
-      '</tbody></table></div><p class="muted">A cylinder with far more misfires than the others points to its plug, coil, injector or compression.</p>';
+      '</tbody></table></div><p class="muted">A cylinder with far more misfires than the others points to its ' + (isDiesel() ? 'injector, glow plug or compression' : 'plug, coil, injector or compression') + '.</p>';
   }
   const other = tests.filter(t => !(t.mid >= 0xA1 && t.mid <= 0xAD));
   if (other.length){
@@ -378,7 +424,7 @@ function scoreHealth(R){
     const issues = []; let pen = 0;
     const worst = Math.max(0, ...Object.values(mis));
     const mcodes = [];
-    for (const [cyl, v] of Object.entries(mis)) if (v >= 5 && v === worst){ pen += 10; mcodes.push('P030' + cyl); issues.push({ t:`Cylinder ${cyl}: ${v} misfires – check plug, coil, injector`, lvl:'bad' }); } else if (v > 0) issues.push({ t:`Cylinder ${cyl}: ${v} misfires`, lvl:'warn' });
+    for (const [cyl, v] of Object.entries(mis)) if (v >= 5 && v === worst){ pen += 10; mcodes.push('P030' + cyl); issues.push({ t:`Cylinder ${cyl}: ${v} misfires – ` + (isDiesel() ? 'check injector, glow plug, compression' : 'check plug, coil, injector'), lvl:'bad' }); } else if (v > 0) issues.push({ t:`Cylinder ${cyl}: ${v} misfires`, lvl:'warn' });
     for (const f of fails){ pen += 5; issues.push({ t:(MID_NAMES[f.mid] || 'Monitor ' + hx(f.mid)) + ' self-test FAILED', lvl:'bad' }); }
     add({ id:'misfire', codes:mcodes, name:'Misfire & self-tests', icon:'wave', pen:Math.min(pen, 20), status: pen >= 10 ? 'bad' : issues.length ? 'warn' : 'ok', issues, act:'mode6' });
   } else add({ id:'misfire', name:'Misfire & self-tests', icon:'wave', status:'na', issues:[{ t:R.misfireSkip || 'No data', lvl:'' }] });
@@ -548,42 +594,3 @@ function initBranding(){
     }catch(err){ toast('Restore failed: ' + err.message, true); }
   };
 }
-function waNumber(phone){ let d = String(phone || '').replace(/\D/g,''); if (d.length === 10) d = '91' + d; if (d.length === 11 && d[0] === '0') d = '91' + d.slice(1); return d; }
-function openWhatsApp(phone, text){ const n = waNumber(phone); window.open('https://wa.me/' + (n || '') + '?text=' + encodeURIComponent(text), '_blank'); }
-async function shareFile(html, name, text, phone){
-  try{
-    const file = new File([html], name, { type:'text/html' });
-    if (navigator.canShare && navigator.canShare({ files:[file] })){ await navigator.share({ files:[file], title:name, text }); return; }
-  }catch(e){ if (e && e.name === 'AbortError') return; }
-  openWhatsApp(phone, text);
-}
-function healthText(R){
-  const H = R.health, bad = H.sys.filter(s => s.status === 'bad'), warn = H.sys.filter(s => s.status === 'warn');
-  let t = `*${state.settings.garage || 'REVIX'} – Vehicle Health Report*\n${R.veh || ''}${R.reg ? ' · ' + R.reg : ''}\n${new Date(R.date).toLocaleString()}\n\n*Health score: ${H.score}/100 – ${H.grade}*\n`;
-  if (bad.length) t += '\n❌ Problems:\n' + bad.map(s => '• ' + s.name + ': ' + s.issues.filter(i => i.lvl === 'bad').map(i => i.t).slice(0,3).join('; ')).join('\n');
-  if (warn.length) t += '\n\n⚠️ To check:\n' + warn.map(s => '• ' + s.name).join('\n');
-  if (!bad.length && !warn.length) t += '\n✅ No problems found.';
-  if (state.settings.gphone) t += '\n\nCall us: ' + state.settings.gphone;
-  return t;
-}
-function scanText(s){
-  const c = s.codes;
-  let t = `*${state.settings.garage || 'REVIX'} – Scan Report*\n${s.veh || ''}${s.reg ? ' · ' + s.reg : ''}\n${new Date(s.date).toLocaleString()}\n\nCheck engine light: ${c.status ? (c.status.mil ? 'ON' : 'OFF') : '—'}\n`;
-  t += c.stored.length ? '\nFault codes:\n' + c.stored.map(x => '• ' + x + ' – ' + describeDTC(x).text).join('\n') : '\nNo stored fault codes.';
-  if (c.pending.length) t += '\n\nPending:\n' + c.pending.map(x => '• ' + x).join('\n');
-  if (state.settings.gphone) t += '\n\nCall us: ' + state.settings.gphone;
-  return t;
-}
-function shareHealth(){
-  const R = state.lastHealth; if (!R) return;
-  const v = garageFind(R.reg);
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Health report</title><style>body{font:14px/1.5 Arial,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#111}table{border-collapse:collapse;width:100%;margin:8px 0 16px}th,td{border:1px solid #bbb;padding:6px 8px;text-align:left}th{background:#f2f2f2}</style></head><body>${xpHTML(healthHTML(R, false))}</body></html>`;
-  shareFile(html, 'Health-report-' + (R.reg || 'car') + '.html', xpString(healthText(R), new Set()), v && v.phone);
-}
-function shareScan(){
-  const s = state.lastScan; if (!s) return;
-  const v = garageFind(s.reg);
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Scan report</title><style>body{font:14px/1.5 Arial,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#111}table{border-collapse:collapse;width:100%;margin:8px 0 16px}th,td{border:1px solid #bbb;padding:6px 8px;text-align:left}th{background:#f2f2f2}</style></head><body>${xpHTML(reportHTML(s))}</body></html>`;
-  shareFile(html, 'Scan-report-' + (s.reg || 'car') + '.html', xpString(scanText(s), new Set()), v && v.phone);
-}
-
